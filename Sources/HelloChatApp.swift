@@ -2064,6 +2064,12 @@ struct SpotifyVolumeSettings: View {
         ducking = model.spotifyDucking
     }
 
+    private var limitUnavailableReason: String {
+        if ducking.changing { return "Wait for Lights Action to finish updating." }
+        if bridge.currentReport?.spotifyDucking == true { return "Turn off Lower Spotify while Codex speaks first." }
+        return "Check the Spotify setting in Lights Action before turning on the call limit."
+    }
+
     private var explanation: String {
         if ducking.changing { return "Updating Lights Action…" }
         if let problem = ducking.problem { return problem }
@@ -2085,19 +2091,25 @@ struct SpotifyVolumeSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let limit = $model.spotifyVolumeLimit.changes(in: 0...100)
+            let canChangeDucking = bridge.currentReport?.supportsDucking == true && !ducking.changing
+            let canChangeLimit = !ducking.changing && (model.lowerSpotifyDuringChat || ducking.canEnableLimit)
             Toggle("Lower Spotify while Codex speaks", isOn: Binding(
                 get: { bridge.currentReport?.spotifyDucking == true },
                 set: { value in Task { await ducking.set(value) } }))
                 .accessibilityIdentifier("spotifyDucking")
-                .disabled(bridge.currentReport?.supportsDucking != true || ducking.changing)
-                .help("Lower Spotify while Codex speaks. Adjust the amount in Lights Action.")
+                .disabled(!canChangeDucking)
+                .help(canChangeDucking
+                      ? "Lower Spotify while Codex speaks. Adjust the amount in Lights Action."
+                      : explanation)
             Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("spotifyDuckingExplanation")
             Divider()
             Toggle("Set volume during Voice", isOn: $model.lowerSpotifyDuringChat)
-                .disabled(ducking.changing || (!model.lowerSpotifyDuringChat && !ducking.canEnableLimit))
+                .disabled(!canChangeLimit)
                 .accessibilityIdentifier("lowerSpotifyDuringChat")
-                .help("Limit Spotify volume during Voice. If it’s already quieter, it stays quieter.")
+                .help(canChangeLimit
+                      ? "Limit Spotify volume during Voice. If it’s already quieter, it stays quieter."
+                      : limitUnavailableReason)
             if ducking.limitSuspended {
                 Text("Call limit inactive · Saved maximum \(model.spotifyVolumeLimit)%")
                     .foregroundStyle(.secondary)
