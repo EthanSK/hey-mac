@@ -4673,7 +4673,8 @@ private extension SpokenCommandJournal.Phase {
                     }
                 }
                 Diagnostics.shared.record("speaker.output.completed", numbers: ["elapsed_ms": (Diagnostics.now - started) * 1000],
-                                          info: ["verified": String(outcome.verified), "receipt": first, "destination": destination])
+                                          info: ["verified": String(outcome.verified), "receipt": first, "destination": destination,
+                                                 "evidence": outcome.evidence.rawValue])
                 if !quitting { speakerOutputStatus = outcome.message; lastEvent = outcome.message }
             }
             speakerOutputTask = nil
@@ -8638,7 +8639,15 @@ private extension SpokenCommandJournal.Phase {
             info: ["request": capture.id.uuidString, "alignment": capture.alignment.rawValue,
                    "opening_words": String(capture.hasOpeningWords)])
     }
+    // A speaker request can arrive after the installer's idle check or during
+    // receipt delivery. Decline a managed quit before detaching Voice or listening.
+    // An ordinary menu Quit still drains a running switch.
+    var speakerRouteIdle: Bool { !switchingSpeakerOutput && speakerOutputTask == nil && speakerQueue.active == nil }
+    private(set) var controlQuitRequested = false
     func quit(localUpdate transaction: UUID? = nil, expiresAt: Double? = nil) {
+        guard expiresAt == nil || speakerRouteIdle else { return }
+        controlQuitRequested = expiresAt != nil
+        defer { controlQuitRequested = false }
         if let transaction {
             let remaining = expiresAt.map { $0 - Date().timeIntervalSince1970 } ?? 0
             localUpdateQuit = (transaction, Diagnostics.now + max(0, min(120, remaining.isFinite ? remaining : 0)))
@@ -8669,9 +8678,13 @@ private extension SpokenCommandJournal.Phase {
         // Re-evaluate the saved listening choice and current docking state.
         applyAutomaticListening()
     }
-    func prepareToQuit(preservingSpotify: Bool = false) async -> Bool {
-        guard !quitting, !runningCustomScript else { return false }
+    func prepareToQuit(preservingSpotify: Bool = false, controlled: Bool = false) async -> Bool {
         let handoff = localUpdateQuit; localUpdateQuit = nil
+        guard !quitting, !runningCustomScript else { return false }
+        if (controlled || preservingSpotify || handoff != nil) && !speakerRouteIdle {
+            Diagnostics.shared.record("app.quit.refused", info: ["reason": "speaker-switch"])
+            return false
+        }
         func markQuitting() {
             Diagnostics.shared.record("app.quit.requested")
             updateListeningDelay = dockDelay

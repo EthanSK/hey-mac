@@ -510,6 +510,7 @@ import Foundation
             return .init(cancelled ? .confirmed : .unknown, try model.localUpdateSnapshot.controlResult(canHandoff: model.canHandoffLocalUpdate))
         }
         operations["app.quit"] = Operation(kind: "action", fields: [:], optionalFields: ["localUpdateTransaction": .uuid]) { [model] request in
+            guard model.speakerRouteIdle else { return .init(.unavailable) }
             let transaction = (request.arguments["localUpdateTransaction"] as? String).flatMap(UUID.init(uuidString:))
             if let transaction {
                 guard model.canQuitLocalUpdate(transaction: transaction) else { return .init(.unavailable) }

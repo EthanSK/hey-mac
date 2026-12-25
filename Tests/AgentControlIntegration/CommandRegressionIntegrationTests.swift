@@ -912,6 +912,10 @@ import XCTest
                     XCTAssertEqual(running.count, 1)
                     second = try speech.say("Switch audio Alpha fixture", row: row)
                 }
+                XCTAssertFalse(row.model.speakerRouteIdle)
+                let ready = await row.model.prepareToQuit(controlled: true)
+                XCTAssertFalse(ready, "A late spoken speaker request must block managed shutdown")
+                XCTAssertFalse(row.model.quitting)
                 XCTAssertNotEqual(first, second)
                 self.assertSpeakerParticipant(first, row: row, started: true)
                 self.assertSpeakerParticipant(second, row: row, started: true)
@@ -923,6 +927,7 @@ import XCTest
                 XCTAssertEqual(running.count, 2, "The same recognition revision cannot start either participant again")
                 await self.completeSpeakerOwner(probe, 0, .init(phase: .confirmed, message: "Fixture confirmed."))
                 await self.awaitSpeakerOwnerIdle(row)
+                XCTAssertTrue(row.model.speakerRouteIdle)
                 XCTAssertEqual(try self.speakerOwnerEntry(first, row: row).phase, .confirmed)
                 XCTAssertEqual(try self.speakerOwnerEntry(second, row: row).phase, .confirmed)
                 XCTAssertEqual(row.ledger.cues, ["SpeakerOutput", "SpeakerOutput"])
@@ -1216,9 +1221,14 @@ import XCTest
             let model = row.model
             let result = Task { @MainActor in await model.selectSpeakerOutputFromControl("Fixture output beta", dispatchBefore: Diagnostics.now + 600) }
             await self.fulfillment(of: [arrivals[0]], timeout: 3)
+            XCTAssertFalse(model.speakerRouteIdle)
+            let ready = await model.prepareToQuit(preservingSpotify: true)
+            XCTAssertFalse(ready, "A pending control switch must block an updater too")
+            XCTAssertFalse(model.quitting)
             XCTAssertEqual(relay.snapshot, [["status"], ["stop"]])
             await self.completeSpeakerOwner(probe, 0, .init(phase: .confirmed, message: "Fixture confirmed."))
             let outcome = await result.value
+            XCTAssertTrue(model.speakerRouteIdle)
             XCTAssertEqual(outcome.phase, .confirmed)
             XCTAssertEqual(outcome.message, "Stopped Scarlett to Headset Relay. Fixture confirmed.")
             XCTAssertEqual(running.count, 0, "No spoken root")

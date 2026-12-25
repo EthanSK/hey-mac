@@ -97,6 +97,71 @@ import Foundation
         // also proves the canonical script ran with its settings file. — Claude Opus 5.5
         check(helperOutcome.phase == .unknown && helperOutcome.message == "fixture" && notFallback.writes == 0,
               "The installed helper runs with its settings, and its uncertain result cannot trigger the native path")
+        // One helper invocation, then getters only. Even an exact new output
+        // does not prove the requested microphone and alert routes survived.
+        let delayed = "SwitchAudioSource: Command '['/fixture/SwitchAudioSource', '-c', '-t', 'system', '-f', 'json']' timed out after 0.04 seconds"
+        let calls = helper.script.deletingLastPathComponent().appendingPathComponent("calls")
+        func simulate(_ fixture: Fixture, errors: [String] = [delayed], fields: [String: Any] = [:], code: Int = 1) throws -> SpeakerSwitchOutcome {
+            var receipt: [String: Any] = ["status": "failed", "connection_attempted": false, "errors": errors]
+            receipt.merge(fields) { _, new in new }
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: receipt), as: UTF8.self)
+            try Data().write(to: calls)
+            try """
+                import pathlib, sys
+                with pathlib.Path(__file__).with_name('calls').open('a') as out: out.write('1')
+                print(\(String(reflecting: json)))
+                sys.exit(\(code))
+                """.write(to: helper.script, atomically: true, encoding: .utf8)
+            let outcome = SpeakerOutput.switchTo("Speaker", helper: helper, native: fixture.router, connected: { ["Speaker"] })
+            let log = try String(contentsOf: calls, encoding: .utf8)
+            check(fixture.writes == 0 && log == "1", "A verification problem must not run a second switch")
+            return outcome
+        }
+        func transitioned(_ state: String = "stable") -> Fixture {
+            let f = Fixture()
+            let target = NativeOutputRouting.Identity(id: f.target.id, uid: f.target.uid)
+            f.onRead = { [unowned f] count in
+                guard count > 1 else { return }
+                let foreign = NativeOutputRouting.Identity(id: 90, uid: "changed")
+                if state == "error" { throw NativeOutputRouting.Failure.unavailable }
+                let changed = state == "late" && count > 2
+                f.state = .init(output: changed || state == "output" ? foreign : target,
+                                input: state == "input" ? foreign : before.input,
+                                alerts: state == "alerts" ? foreign : before.alerts)
+            }
+            f.onInventory = { [unowned f] count in
+                if count > 1 && state == "duplicate" { f.devices.append(f.target) }
+                if count > 1 && state == "reused" { f.devices = [.init(id: f.target.id, uid: "replacement", name: "Speaker")] }
+            }
+            return f
+        }
+        for error in [delayed, "Audio switch timed out"] {
+            let result = try simulate(transitioned(), errors: [error])
+            check(result.verified && result.evidence == .nativeReadback, "Two exact observations can settle a late helper read")
+        }
+        for change in ["input", "alerts", "output", "late", "duplicate", "reused", "error"] {
+            let result = try simulate(transitioned(change))
+            check(result.phase == .unknown && result.evidence == .helperReadTimeout, "Reject unstable route: " + change)
+        }
+        let missingBaseline = transitioned()
+        missingBaseline.state = .init(output: before.output, input: nil, alerts: before.alerts)
+        let alreadySelected = transitioned()
+        alreadySelected.state = .init(output: .init(id: 2, uid: "target"), input: before.input, alerts: before.alerts)
+        for f in [missingBaseline, alreadySelected, Fixture()] {
+            let result = try simulate(f)
+            check(!result.verified, "A missing baseline or missing transition cannot repair a failed receipt")
+        }
+        for errors in [["Output unavailable"], [delayed, "Microphone verification failed"],
+                       [delayed.replacingOccurrences(of: "'-c'", with: "'-u'")]] {
+            let result = try simulate(transitioned(), errors: errors)
+            check(!result.verified, "A refusal, preservation failure or write timeout stays unconfirmed")
+        }
+        for fields in [["connection_attempted": true], ["output_verified": false]] {
+            let result = try simulate(transitioned(), fields: fields)
+            check(!result.verified, "No rescue of reconnection or a contradictory receipt")
+        }
+        let mismatched = try simulate(transitioned(), errors: [], fields: ["status":"ok", "output":"Speaker", "output_verified":false], code: 0)
+        check(!mismatched.verified && mismatched.evidence == .outputMismatch, "Explicit UID mismatch wins over matching name")
         if CommandLine.arguments.contains("--native-read-only") {
             let hardware = NativeOutputRouting.Hardware.native
             let devices = try hardware.devices(), state = try hardware.snapshot()

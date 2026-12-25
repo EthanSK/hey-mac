@@ -374,8 +374,18 @@ import Foundation
         rejected.arguments = ["%s", "not JSON"]
         precondition(!SpeakerOutput.select("Fixture", command: rejected, route: route).verified && routeCalls == 1)
         precondition(start.run(dispatchBefore: 0).phase == .failedBeforeDispatch, "Expired action never launches")
-        precondition(SpeakerDestinationCommand(executable: "/bin/sleep", arguments: ["2"]).run(timeout: 0.03).phase == .unknown,
+        let timedOut = SpeakerDestinationCommand(executable: "/bin/sleep", arguments: ["2"]).run(timeout: 0.03)
+        precondition(timedOut.phase == .unknown && timedOut.evidence == .commandTimeout,
                      "A stuck child is bounded without claiming a known effect")
+        for (reason, evidence) in [("Audio switch timed out", SpeakerSwitchOutcome.Evidence.sourceTimeout),
+                                   ("Source unverified", .sourcePreparation)] {
+            let data = #"{"ok":false,"state":"error","outputRecovery":"unchanged","message":"\#(reason)"}"#
+            let command = SpeakerDestinationCommand(executable: "/usr/bin/python3",
+                arguments: ["-c", "import sys; print(sys.argv[-1]); sys.exit(1)", data],
+                expectedState: "running", provider: "scarlettRelayV1")
+            let result = command.run()
+            precondition(!result.verified && result.evidence == evidence, "Preparing an output never proves a relay Start")
+        }
         let literal = "$(false); not a shell"
         let exact = SpeakerDestinationCommand(executable: "/usr/bin/printf", arguments: ["%s", literal])
         precondition(exact.run().phase == .submitted, "Shell-looking arguments remain literal; exit-only success does not claim routing")
@@ -473,7 +483,7 @@ import Foundation
         let baseDevices: [NativeOutputRouting.Device] = [.init(id: 1, uid: "source", name: "Computer"), .init(id: 3, uid: "usb", name: "EPOS")]
         let resume = ["start", "--mute-monitors"]
         for scenario in ["missing", "offline", "duplicate", "vanished", "late", "lateNewOutput", "lateNoUSB", "lateChangedRelay",
-                         "previous", "manual", "previousMissing", "plain", "sameSource", "stopFailed", "wrongRestore", "differentHelper", "startFailed"] {
+                         "previous", "manual", "previousMissing", "plain", "sameSource", "settledAfterStop", "stopFailed", "wrongRestore", "differentHelper", "startFailed"] {
             var devices = baseDevices
             if scenario != "missing" { devices.append(bedroom) }
             if scenario == "duplicate" { devices.append(bedroom) }
@@ -517,10 +527,13 @@ import Foundation
                         return .failure("Device vanished")
                     }
                     if name == "Bedroom" { selected = remote }
+                    if scenario == "settledAfterStop" {
+                        return .init(phase: .confirmed, message: "Selected", evidence: .nativeReadback)
+                    }
                     return .init(phase: .confirmed, message: "Selected")
                 }
             }
-            let result = scenario == "sameSource" ? selectFixture("Computer", nil) : selectFixture("Bedroom", check)
+            let result = scenario == "sameSource" ? selectFixture("Computer", nil) : selectFixture("Bedroom", scenario == "settledAfterStop" ? nil : check)
             switch scenario {
             case "missing", "duplicate":
                 precondition(!result.verified && steps.isEmpty && port.calls.isEmpty)
@@ -530,6 +543,9 @@ import Foundation
                 precondition(!result.verified && result.message.contains("Restored Headset") && port.calls == [["status"], ["stop"], ["status"], resume])
             case "lateNewOutput", "lateNoUSB", "lateChangedRelay":
                 precondition(!result.verified && !port.calls.contains(resume))
+            case "settledAfterStop":
+                precondition(result.verified && result.evidence == .nativeReadback && selected == remote)
+                precondition(port.calls == [["status"], ["stop"]] && steps == ["Bedroom"])
             case "sameSource":
                 precondition(result.verified && port.calls == [["status"], ["stop"]] && steps == ["Computer"])
             case "stopFailed":

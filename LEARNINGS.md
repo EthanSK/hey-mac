@@ -1,5 +1,11 @@
 # Hey Mac engineering notes
 
+## 25 December 2026 — Speaker checks and named app commands
+
+- A switch can start after an installer's idle check. Recheck the speaker owner at controlled Quit admission and on the main actor before detaching the recogniser. Exercise both spoken and control requests with the selector suspended. A later result cannot be used to justify interrupting an earlier switch.
+- A late read from the optional speaker helper can leave the requested output selected. For a known ordinary device, compare stable output identity and the original input and alert identities without writing again. The relay still needs its own running acknowledgement. Selecting its source alone proves nothing about playback. Keep raw helper text out of diagnostic events.
+- A named action prefix such as “Full screen app” cannot stand alone. Registering it as a fixed command in a synthetic sequence hides “Full” as an unfinished prefix. Test resolved running names in the command owner and keep the existing fixed-command pairs intact.
+
 ## 21 December 2026 — Preserve both clocks when the recogniser stalls
 
 Exercise the independent mic path with a blocked decoder and a simulated

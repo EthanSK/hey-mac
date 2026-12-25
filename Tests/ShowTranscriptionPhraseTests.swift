@@ -64,12 +64,18 @@ import Foundation
               "An actual supplied Show chat title owner still keeps embedded command words as title data")
         // Cross-family coverage catches a fixed preset whose own continuation
         // policy accidentally makes it a missing boundary for the next command.
-        let fixedSlots = PhraseSlot.allCases.filter {
+        // GateModel registers an app action only with a resolved running app.
+        // A prefix on its own is not a fixed command. Registering “Full screen
+        // app” here would make the existing “Full” fixture wait for an app name.
+        // Keep the entire old matrix. Named targets run in AppSpellingTests
+        // and the GateModel command suite, including both word orders.
+        let fixedPatterns = PhraseSlot.allCases.filter { !$0.isAppAction }
+        let fixedSlots = fixedPatterns.filter {
             ![PhraseSlot.switchAppPhrase, .openAppPhrase, .showChatPhrase, .spotifyVolumePhrase,
               .outputVolumePhrase, .youtubeVolumePhrase, .setSpeedPhrase, .setZoomPhrase, .rewindVideoPhrase,
               .rewindFivePhrase, .rewindTenPhrase, .sleepPhrase].contains($0)
         }
-        let exactPatterns = PhraseSlot.allCases.map { PhrasePattern(slot: $0, text: $0.defaultText, similar: false, dictionaries: .init()) }
+        let exactPatterns = fixedPatterns.map { PhrasePattern(slot: $0, text: $0.defaultText, similar: false, dictionaries: .init()) }
         for repeated in [false, true] { for left in fixedSlots { for right in fixedSlots {
             let text = left.defaultText + (repeated ? " two times " : " ") + right.defaultText
             let target = PhrasePattern(slot: right, text: right.defaultText, similar: false, dictionaries: .init())

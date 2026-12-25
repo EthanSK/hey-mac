@@ -740,8 +740,9 @@ private struct HControlWindow: ViewModifier {
         guard let model else { return .terminateNow }
         guard !terminating else { return .terminateCancel }
         terminating = true
+        let controlled = model.controlQuitRequested
         Task {
-            let ready = await model.prepareToQuit()
+            let ready = await model.prepareToQuit(controlled: controlled)
             if ready {
                 readyToTerminate = true
                 // Return from the current Swift actor job before asking AppKit

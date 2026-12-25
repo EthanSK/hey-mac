@@ -57,20 +57,30 @@ struct SpeakerDestinationCommand: Codable, Equatable {
         case .notExecutable: return .failure("The output command isn't an executable file.", beforeDispatch: true)
         case .expired: return .failure("The output command expired.", beforeDispatch: true)
         case .couldNotStart: return .failure("Couldn't start the output command.", beforeDispatch: true)
-        case .timedOut: return .failure("The output command timed out. Its effect is unconfirmed.")
+        case .timedOut: return .failure("The output command timed out. Its effect is unconfirmed.", evidence: .commandTimeout)
         case .unreadable: return .failure("Couldn't read the output command result.")
         case .tooLarge: return .failure("The output command returned too much text. Its effect is unconfirmed.")
         case .abnormalExit: return .failure("The output command didn't finish successfully. Its effect is unconfirmed.")
         case .exited(let code, let output): status = code; data = output
         }
-        struct Result: Decodable { let ok: Bool; let state: String?; let message: String? }
+        struct Result: Decodable {
+            let ok: Bool
+            let state: String?
+            let message: String?
+        }
         let result = try? JSONDecoder().decode(Result.self, from: data)
         if status != 0 {
             // A configured relay can explain a permission refusal in its JSON.
             // Keep that bounded display text separate from confirmation; never retry.
             // Found and fixed by GPT-6.1 Sol. — GPT-6.1 Sol
             if result?.ok == false, let detail = BoundedCommand.displayText(result?.message) {
-                return .failure("Output command: \(detail)")
+                // Keep provider metadata separate from arbitrary custom command schemas.
+                struct Recovery: Decodable { let outputRecovery: String }
+                let preparation = modeProvider != nil && result?.state == "error"
+                    && (try? JSONDecoder().decode(Recovery.self, from: data)) != nil
+                let timeout = detail.contains("timed out")
+                return .failure("Output command: \(detail)", evidence: preparation
+                    ? (timeout ? .sourceTimeout : .sourcePreparation) : .commandRefused)
             }
             return .failure("The output command didn't finish successfully. Its effect is unconfirmed.")
         }
@@ -1015,9 +1025,20 @@ struct SpeakerOutputResult: Decodable {
     let warnings: [String]?
     let errors: [String]?
     let connectionAttempted: Bool?
+    let outputVerified: Bool?
+    // Only the shared helper’s missing final read can be corroborated. Never
+    // turn an explicit mismatch, failed write or connection error into success.
+    var routeReadTimedOut: Bool {
+        guard status == "failed", outputVerified == nil, output == nil, connectionAttempted == false,
+              let errors, errors.count == 1, let error = errors.first else { return false }
+        return error == "Audio switch timed out" ||
+            (error.hasPrefix("SwitchAudioSource: Command ") && error.contains("', '-c', '-t', '")
+             && error.contains("', '-f', 'json']' timed out after ") && error.hasSuffix(" seconds"))
+    }
     private enum CodingKeys: String, CodingKey {
         case status, output, warnings, errors
         case connectionAttempted = "connection_attempted"
+        case outputVerified = "output_verified"
     }
 }
 
@@ -1025,8 +1046,15 @@ struct SpeakerSwitchOutcome {
     let phase: SpokenCommandJournal.Phase
     let message: String
     var verified: Bool { phase == .confirmed }
-    static func failure(_ message: String, beforeDispatch: Bool = false) -> Self {
-        Self(phase: beforeDispatch ? .failedBeforeDispatch : .unknown, message: message)
+    // Only fixed categories go to diagnostics. Keep command text, device names,
+    // identifiers, paths and arbitrary helper errors out of the event stream.
+    enum Evidence: String {
+        case unspecified, commandTimeout, commandRefused, sourcePreparation, sourceTimeout
+        case helperFailure, helperReadTimeout, nativeReadback, outputMismatch
+    }
+    var evidence: Evidence = .unspecified
+    static func failure(_ message: String, beforeDispatch: Bool = false, evidence: Evidence = .unspecified) -> Self {
+        Self(phase: beforeDispatch ? .failedBeforeDispatch : .unknown, message: message, evidence: evidence)
     }
 }
 
@@ -1156,9 +1184,9 @@ final class SpeakerRouteHandoff: @unchecked Sendable {
                 // Compensate only our acknowledged Stop, with the original Mac
                 // routes intact. Never reselect a device or retry the failed switch.
                 if resume(active, at: before, authority: authority, transport: transport) {
-                    return .failure("Couldn't switch to \(output). Restored Headset and its monitor setting. " + result.message)
+                    return .failure("Couldn't switch to \(output). Restored Headset and its monitor setting. " + result.message, evidence: result.evidence)
                 }
-                return .failure("Couldn't confirm \(output) or restore Headset. Check the speaker and monitors. " + result.message)
+                return .failure("Couldn't confirm \(output) or restore Headset. Check the speaker and monitors. " + result.message, evidence: result.evidence)
             }
             if preflight, let enabled, let target {
                 let unchanged = watch()
@@ -1237,7 +1265,7 @@ enum SpeakerOutput {
             guard let note else { return outcome }
             // After a Stop the audio already changed, so a later before-dispatch refusal is unknown.
             let phase = stopped.isEmpty || outcome.phase != .failedBeforeDispatch ? outcome.phase : .unknown
-            return SpeakerSwitchOutcome(phase: phase, message: note + " " + outcome.message)
+            return SpeakerSwitchOutcome(phase: phase, message: note + " " + outcome.message, evidence: outcome.evidence)
         }
         // The request was cancelled or expired before the next launch. Before any Stop nothing
         // changed; after one, say what did change and that audio wasn't switched.
@@ -1322,7 +1350,7 @@ enum SpeakerOutput {
             let routed = route(output, next)
             if next.refused { return .failure(SpeakerSwitchText.endedAfterCommand) }
             // The command has already run, even when route admission now fails.
-            return routed.verified ? routed : .failure(routed.message)
+            return routed.verified ? routed : .failure(routed.message, evidence: routed.evidence)
         }
         let routed = route(output, gate)
         return gate.refused ? nil : routed
@@ -1362,9 +1390,11 @@ enum SpeakerOutput {
         guard !matches.isEmpty || helper.favourites().contains(output) else {
             return .failure(SpeakerSwitchText.unavailable, beforeDispatch: true)
         }
-        return run(output, helper: helper, dispatchBefore: dispatchBefore, gate: gate)
+        return run(output, helper: helper, dispatchBefore: dispatchBefore, gate: gate,
+                   readback: matches.isEmpty ? nil : native.readbackForHelper(output))
     }
-    static func run(_ output: String, helper: AudioOutputHelper, dispatchBefore: Double? = nil, gate: SpeakerLaunchGate? = nil) -> SpeakerSwitchOutcome {
+    static func run(_ output: String, helper: AudioOutputHelper, dispatchBefore: Double? = nil,
+                    gate: SpeakerLaunchGate? = nil, readback: (() -> Bool)? = nil) -> SpeakerSwitchOutcome {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         // `--config` names the same settings file H Chat listed favourites from. The helper
@@ -1387,15 +1417,22 @@ enum SpeakerOutput {
             process.waitUntilExit()
             guard let result = try? JSONDecoder().decode(SpeakerOutputResult.self, from: data) else { return .failure("Couldn't read audio switch result.") }
             if result.status == "ok", (result.errors ?? []).isEmpty, process.terminationStatus == 0 {
-                guard result.output == output else { return .failure("The selected output didn't match the requested speaker.") }
+                guard result.output == output, result.outputVerified != false else {
+                    return .failure("The selected output didn't match the requested speaker.", evidence: .outputMismatch)
+                }
                 let message = (["Switched speakers to \(output)"] + (result.warnings ?? [])).joined(separator: ". ")
                 return SpeakerSwitchOutcome(phase: .confirmed, message: message)
+            }
+            let late = process.terminationReason == .exit && process.terminationStatus == 1 && result.routeReadTimedOut
+            if late, readback?() == true {
+                return SpeakerSwitchOutcome(phase: .confirmed, message: "Switched speakers to \(output)", evidence: .nativeReadback)
             }
             let errors = (result.errors ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             let detail = errors.isEmpty ? "Couldn't switch audio." : errors.joined(separator: " ")
             // This optional helper receipt proves only connect dispatch, never connection or routing.
             // Old helpers remain compatible; missing/false fields never imply an attempt.
-            return .failure(result.connectionAttempted == true ? SpeakerSwitchText.reconnectAttempted + " " + detail : detail)
+            return .failure(result.connectionAttempted == true ? SpeakerSwitchText.reconnectAttempted + " " + detail : detail,
+                            evidence: late ? .helperReadTimeout : .helperFailure)
         } catch { return .failure("Couldn't start audio switch: \(error.localizedDescription)", beforeDispatch: true) }
     }
 }

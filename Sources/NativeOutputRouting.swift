@@ -28,6 +28,21 @@ struct NativeOutputRouting {
     init(hardware: Hardware = .native, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.hardware = hardware; self.now = now
     }
+    // The optional helper can exhaust its time for the last route reads after
+    // selecting the speaker. Only corroborate a real transition to a known device.
+    // This witness has getters only. It cannot retry, reconnect or restore anything.
+    func readbackForHelper(_ name: String) -> (() -> Bool)? {
+        let devices = hardware.devices, snapshot = hardware.snapshot
+        guard let before = try? snapshot(), let input = before.input, let alerts = before.alerts,
+              let matches = try? devices().filter({ $0.name == name }), matches.count == 1,
+              let target = matches.first, target.uid != before.output.uid, !target.uid.isEmpty else { return nil }
+        let expected = Snapshot(output: Identity(id: target.id, uid: target.uid), input: input, alerts: alerts)
+        return {
+            guard (try? snapshot()) == expected,
+                  (try? devices().filter { $0.name == name }) == [target] else { return false }
+            return (try? snapshot()) == expected
+        }
+    }
     // `gate` (speaker owner, review r2 follow-up) is admitted after every device read, right
     // before the one write, and before claiming an already-selected output as Confirmed. A
     // request cancelled while devices were being listed therefore writes nothing. — Claude Opus 5.5
