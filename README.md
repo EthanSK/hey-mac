@@ -63,6 +63,8 @@ For safe conversation about the app, call the helper **Hey Mac** and its End com
 
 Speech recognition runs on your Mac, by default with the bundled Nemotron model through Core ML, using CPU and Neural Engine with GPU off. Hey Mac then drives Codex through its own Voice shortcut and End Voice control. Local phrase detection needs no Agent Flow, proxy, server, account or API key.
 
+In **Settings → Spotify**, choose **Lower Spotify while Codex speaks** to let [Lights Action](https://ethansk.github.io/lights-action/) lower the music during spoken replies and bring it back afterwards. Adjust the amount in Lights Action. Turning this on switches off **Set volume during Voice** and keeps your saved maximum. Turning it off leaves your usual volume alone.
+
 Say **Volume undo** or **Volume redo** to move one change at a time. **Spotify volume**, **Zoom** in Chrome and **Set speed** in Codex Voice take the same endings. Hey Mac remembers up to 32 verified changes per target until it quits. A new change clears that target’s redo steps. **YouTube volume** and **Video volume** require an Agent Flow Bridge with player history support. They never change Mac volume.
 
 ## Requirements

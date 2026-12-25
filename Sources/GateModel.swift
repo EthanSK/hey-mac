@@ -1849,6 +1849,7 @@ private extension SpokenCommandJournal.Phase {
     private let voicePeerPriority = VoicePeerPriority()
     private let voicePeerMailbox = VoicePeerMailbox(handler: VoicePeerControl.respond)
     let spotifyVolume: SpotifyVoiceVolume
+    lazy var spotifyDucking = SpotifyDucking(self)
     // Owns its settings and status; started only with normal Voice ownership. — Claude Opus 5.5
     let voiceClarity = VoiceClarity()
     @Published var spotifyVolumeLimit = SpotifyVolumePolicy.limit() {
@@ -1860,7 +1861,7 @@ private extension SpokenCommandJournal.Phase {
     @Published var lowerSpotifyDuringChat = UserDefaults.standard.bool(forKey: "lowerSpotifyDuringChat") {
         didSet {
             UserDefaults.standard.set(lowerSpotifyDuringChat, forKey: "lowerSpotifyDuringChat")
-            spotifyVolume.setEnabled(lowerSpotifyDuringChat)
+            spotifyDucking.configure()
             updateVoiceCallMonitoring()
         }
     }
@@ -1939,6 +1940,7 @@ private extension SpokenCommandJournal.Phase {
     }
     func fixtureLightSwitches(_ bridge: LumaBeatBridge) {
         lumaBeat = bridge
+        spotifyDucking.bind()
         micLight.onCommandsChanged = { [weak self] in self?.rebuildLightCommands() }
         micLight.bind(bridge)
     }
@@ -4191,7 +4193,7 @@ private extension SpokenCommandJournal.Phase {
                     self.desktopCommandStatus = nil
                 }
                 self.observeReceiptCall(state.presence, call: state.callIdentifier)
-                self.spotifyVolume.observe(state)
+                self.spotifyDucking.observe(state)
                 self.voiceClarity.observe(state)
                 let previousCall = self.videoReplyGate.callIdentifier
                 self.videoReplyGate.observe(state)
@@ -4209,7 +4211,7 @@ private extension SpokenCommandJournal.Phase {
                 }
             }
             voiceCalls.onMetadataChanged = { [weak self] in self?.applyPendingModelBarSpeed() }
-            spotifyVolume.setEnabled(lowerSpotifyDuringChat)
+            spotifyDucking.configure()
             spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
                 self?.videoBridge.probeMusicBridge(completion)
             }
@@ -8535,7 +8537,7 @@ private extension SpokenCommandJournal.Phase {
         quittingForLocalUpdate = false; localUpdateTargetBuild = nil; localUpdateTargetVersion = nil
         localUpdateTargetCodeHash = nil
         outputVolumeCommands.resume()
-        spotifyVolume.setEnabled(lowerSpotifyDuringChat)
+        spotifyDucking.configure()
         spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
             self?.videoBridge.probeMusicBridge(completion)
         }
@@ -8644,6 +8646,7 @@ private extension SpokenCommandJournal.Phase {
         await outputVolumeCommands.finish()
         archive.flush()
         await startupSpeechFile.flush()
+        spotifyDucking.stop()
         await spotifyVolume.shutdown(preservingVolume: preservingSpotify)
         // Updates wait for model transfers (UpdateSafety); normal Quit stops them and
         // their staging folders are removed. Installed models are untouched.

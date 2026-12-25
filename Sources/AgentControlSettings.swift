@@ -39,7 +39,7 @@ extension HAgentControl {
             "commandPluralsEnabled": \.commandPluralsEnabled,
             "commandTimingEnabled": \.commandTimingEnabled, "wordHintsEnabled": \.wordHintsEnabled,
             "includeOtherPhrases": \.includeOtherPhrases,
-            "soundEffects": \.soundEffects, "lowerSpotifyDuringChat": \.lowerSpotifyDuringChat, "saveTranscripts": \.saveTranscripts,
+            "soundEffects": \.soundEffects, "saveTranscripts": \.saveTranscripts,
             "darkTheme": \.darkTheme,
             "automaticListening": \.automaticListening, "similarPhrases": \.similarPhrases, "bringHomeForward": \.bringHomeForward,
             "stopSkydiveBeforeVoice": \.stopSkydiveBeforeVoice,
@@ -119,6 +119,13 @@ extension HAgentControl {
         }
         write("settings.soundEffectsVolume", ["value": .number(0...1)]) { [model] request in
             if let value = (request.arguments["value"] as? NSNumber)?.doubleValue { model.soundEffectsVolume = value }
+        }
+        write("settings.lowerSpotifyDuringChat", ["value": .bool]) { [model] request in
+            guard let requested = request.arguments["value"] as? Bool, requested != model.lowerSpotifyDuringChat else { return }
+            guard !requested || model.spotifyDucking.canEnableLimit else {
+                throw HControlFailure.conflict("Check Spotify volume in Lights Action before turning on the call limit.")
+            }
+            model.lowerSpotifyDuringChat = requested
         }
         write("settings.spotifyVolumeLimit", ["value": .integer(0...100)]) { [model] request in model.spotifyVolumeLimit = request.integer("value") }
         write("settings.notificationRepliesEnabled", ["value": .bool]) { [model] request in

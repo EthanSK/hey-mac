@@ -1524,8 +1524,8 @@ import SwiftUI
                 // Music lights can change one setting without resetting the others.
                 XCTAssertEqual(other.kind, "action")
                 XCTAssertTrue(other.fields.isEmpty)
-                XCTAssertEqual(other.optionalFields.keys.sorted(), ["leadMs", "mic", "music", "replies", "room"])
-                for key in ["mic", "music", "replies"] {
+                XCTAssertEqual(other.optionalFields.keys.sorted(), ["leadMs", "mic", "music", "replies", "room", "spotifyDucking"])
+                for key in ["mic", "music", "replies", "spotifyDucking"] {
                     XCTAssertEqual(other.optionalFields[key]?.schema["type"] as? String, "boolean")
                 }
                 XCTAssertEqual(other.optionalFields["room"]?.schema["type"] as? String, "string")

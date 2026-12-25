@@ -399,6 +399,22 @@ struct MicLightHelper {
         Task { await checkCompanion() }
     }
 
+    // Home and Spotify settings share one status cadence, even with both open.
+    private var nextCompanionCheck = 0.0
+    func refreshVisibleCompanion() async {
+        guard Bundle.main.bundleIdentifier == "com.ethansk.HeyChat" else { return }
+        while !Task.isCancelled {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now >= nextCompanionCheck, NSApp.windows.contains(where: {
+                $0.occlusionState.contains(.visible) && $0.title.hasPrefix("Hey Mac")
+            }) {
+                nextCompanionCheck = now + 2.9
+                await checkCompanion()
+            }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        }
+    }
+
     func checkCompanion() async {
         guard let bridge, !bridge.busy, bridge.pending.isEmpty, !busy else { return }
         syncController()

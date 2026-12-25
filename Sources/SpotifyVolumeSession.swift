@@ -257,6 +257,12 @@ final class SpotifyVolumeSession: @unchecked Sendable {
         try spoken.claim()
     }
 
+    // A failed restoration must not leave Spotify capped under a second gain stage.
+    func hasPendingRestore() throws -> Bool {
+        try load()
+        return lease != nil
+    }
+
     private func load() throws {
         guard !loaded else { return }
         let saved = try access.load()

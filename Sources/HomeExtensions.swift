@@ -712,14 +712,6 @@ struct MusicLightingRow: View {
             }
         }
         .padding(.vertical, 5)
-        .task {
-            guard Bundle.main.bundleIdentifier == "com.ethansk.HeyChat" else { return }
-            while !Task.isCancelled {
-                if NSApp.windows.contains(where: { $0.occlusionState.contains(.visible) && $0.title.hasPrefix("Hey Mac") }) {
-                    await light.checkCompanion()
-                }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            }
-        }
+        .task { await light.refreshVisibleCompanion() }
     }
 }

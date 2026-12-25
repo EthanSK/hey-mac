@@ -481,6 +481,17 @@ enum SpotifyVolumeControl {
             }
         }
     }
+    // Run behind the last whole-call write and its guarded restoration. No new
+    // player read or permission prompt is needed for a clean handoff.
+    func readyForDucking() async -> Bool {
+        guard !enabled else { return false }
+        let session = self.session
+        let clear: Bool = await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: (try? session.hasPendingRestore()) == false) }
+        }
+        return !enabled && clear
+    }
+
     func waitForPendingChanges() async {
         await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }

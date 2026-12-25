@@ -49,15 +49,15 @@ import XCTest
         while !predicate(), Diagnostics.now < deadline { await Task.yield() }
         XCTAssertTrue(predicate(), "Expected asynchronous model publication")
     }
-    private func host<V: View>(_ content: V, name: String, width: CGFloat = 500, height: CGFloat = 520,
+    private func host<V: View>(_ content: V, name: String, width: CGFloat = 500, height: CGFloat = 520, dark: Bool = true,
                                inspect: (NSView) async throws -> Void = { _ in }) async throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: .init(x: -20000, y: -20000, width: width, height: height),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.appearance = NSAppearance(named: .darkAqua)
-        let view = NSHostingView(rootView: content.environment(\.colorScheme, .dark)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let view = NSHostingView(rootView: content.environment(\.colorScheme, dark ? .dark : .light)
             .frame(width: width, height: height, alignment: .topLeading)
             .background(Color(nsColor: .windowBackgroundColor)))
         window.contentView = view
@@ -137,9 +137,231 @@ import XCTest
         XCTAssertTrue(VoiceClaritySettingsSection.explanation.contains("Screen & System Audio Recording"))
         await clarity.shutdown()
     }
+    @MainActor private final class Companion {
+        var value: Bool? = false
+        var version = 1
+        var failRead = false, failWrite = false, dropAck = false, override = false
+        var writes = [Bool]()
+        var beforeWrite: (() -> Void)?
+        var state = "ready"
+        lazy var bridge = LumaBeatBridge { [unowned self] data, _ in
+            let request = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
+            let op = try XCTUnwrap(request["op"] as? String)
+            if op == "set" {
+                XCTAssertEqual(request.keys.sorted(), ["op","spotifyDucking"])
+                let flag = try XCTUnwrap(request["spotifyDucking"] as? Bool)
+                beforeWrite?()
+                writes.append(flag)
+                if failWrite { throw LumaBeatBridge.Failure.timeout }
+                value = flag
+                if dropAck { throw LumaBeatBridge.Failure.timeout }
+            } else {
+                XCTAssertEqual(op, "status")
+                if failRead { throw LumaBeatBridge.Failure.unavailable }
+                if override && !writes.isEmpty { value = false }
+            }
+            // Hue can be unavailable or updating while audio remains independent.
+            var reply: [String:Any] = ["ok":true,"version":1,"room":"all","status":"Waiting for music",
+                "mic":false,"music":true,"replies":false,"updating":true,"active":true,"callActive":true,
+                "musicActive":true,"source":"music","speaking":false,"leadMs":120,"available":false]
+            if let value {
+                reply["spotifyDuckingProtocol"] = version
+                reply["spotifyDucking"] = value
+                reply["spotifyDuckingDb"] = 9
+                reply["spotifyDuckingState"] = value ? state : "off"
+                reply["spotifyDuckingReductionDb"] = 2.5
+            }
+            return try JSONSerialization.data(withJSONObject: reply)
+        }
+    }
+    private func spotifyModel(_ player: Player, _ companion: Companion) throws -> GateModel {
+        let m = try model(player)
+        XCTAssertTrue(m.recordCommandFixtureDispatch { _,_,_ in XCTFail("No command dispatch") })
+        _ = try XCTUnwrap(m.armCommandFixtureIsolation())
+        m.fixtureLightSwitches(companion.bridge)
+        let defaults = UserDefaults.standard
+        let keys = ["lowerSpotifyDuringChat", SpotifyVolumePolicy.preferenceKey]
+        let old = keys.map { defaults.object(forKey: $0) }
+        addTeardownBlock { for (key,value) in zip(keys,old) { UserDefaults.standard.set(value, forKey: key) } }
+        player.volume = 83
+        player.denied = false
+        m.spotifyVolumeLimit = 47
+        m.lowerSpotifyDuringChat = false
+        return m
+    }
+
+    func testSpotifyDuckingHandsOffOnlyAfterRestoringLimitAndProtectsManualVolume() async throws {
+        for manual in [false, true] {
+            let player = Player(), companion = Companion()
+            let m = try spotifyModel(player, companion)
+            m.lowerSpotifyDuringChat = true
+            m.spotifyDucking.observe(.init(presence: .active, callIdentifier: "test"))
+            await settle { m.spotifyVolume.message.contains("47") }
+            await m.spotifyVolume.waitForPendingChanges()
+            XCTAssertEqual(player.writes, [47])
+            if manual { player.volume = 66 }
+            companion.beforeWrite = {
+                XCTAssertFalse(m.lowerSpotifyDuringChat)
+                XCTAssertEqual(player.volume, manual ? 66 : 83)
+            }
+            let control = HAgentControl(m, zoom: InterfaceZoom(), updater: AppUpdater())
+            func submit(_ args: [String:Any]) async throws -> HControlOutcome {
+                let request = try HControlRequest(JSONSerialization.data(withJSONObject:
+                    ["version":1, "id":UUID().uuidString,"expiresAt":Date().timeIntervalSince1970+5,
+                     "operation":"lumaBeat.set","arguments":args]))
+                do { return try await control.handle(request) }
+                catch let failure as HControlFailure { return failure.outcome }
+            }
+            let mixed = try await submit(["spotifyDucking":true,"music":false])
+            XCTAssertEqual(mixed.state, .invalid)
+            XCTAssertTrue(m.lowerSpotifyDuringChat)
+            let on = try await submit(["spotifyDucking":true])
+            XCTAssertEqual(on.state, .confirmed)
+            XCTAssertEqual((on.result as? [String:Any])?["spotifyDucking"] as? Bool, true)
+            XCTAssertEqual(companion.bridge.currentReport?.spotifyDuckingReductionDb, 2.5)
+            XCTAssertFalse(m.spotifyDucking.canEnableLimit)
+            let again = try await submit(["spotifyDucking":true])
+            XCTAssertEqual(again.state, .confirmed)
+            XCTAssertEqual(companion.writes, [true])
+            companion.bridge.disconnected()
+            XCTAssertNil(companion.bridge.currentReport)
+            m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"new"))
+            let off = try await submit(["spotifyDucking":false])
+            XCTAssertEqual(off.state, .confirmed)
+            XCTAssertEqual(companion.writes, [true,false])
+            XCTAssertTrue(m.spotifyDucking.canEnableLimit)
+            XCTAssertEqual(m.spotifyVolumeLimit, 47)
+            XCTAssertFalse(UserDefaults.standard.bool(forKey:"lowerSpotifyDuringChat"))
+            XCTAssertEqual(player.writes, manual ? [47] : [47,83])
+            companion.beforeWrite = nil
+            await m.spotifyVolume.shutdown(preservingVolume:false)
+        }
+    }
+
+    func testSpotifyDuckingUnavailableOldTimedOutAndSupersededNeverReplayOrFallBack() async throws {
+        let player = Player(), c = Companion()
+        let m = try spotifyModel(player,c)
+        c.value = nil
+        let old = await m.spotifyDucking.set(true)
+        XCTAssertEqual(old.state,.unavailable)
+        c.value = false; c.version = 2
+        let newer = await m.spotifyDucking.set(true)
+        XCTAssertEqual(newer.state,.unavailable)
+        c.version = 1
+        _ = await c.bridge.send("status")
+        m.lowerSpotifyDuringChat = true
+        c.failRead = true
+        let missing = await m.spotifyDucking.set(true)
+        XCTAssertEqual(missing.state,.unavailable)
+        XCTAssertFalse(m.lowerSpotifyDuringChat)
+        XCTAssertTrue(c.writes.isEmpty)
+        c.failRead = false; c.failWrite = true
+        m.lowerSpotifyDuringChat = true
+        let failed = await m.spotifyDucking.set(true)
+        XCTAssertEqual(failed.state,.unknown)
+        XCTAssertFalse(m.lowerSpotifyDuringChat)
+        c.failWrite = false; c.override = true
+        let override = await m.spotifyDucking.set(true)
+        XCTAssertEqual(override.state,.unknown)
+        XCTAssertEqual(c.bridge.currentReport?.spotifyDucking,false)
+        c.override = false; c.dropAck = true
+        let saved = await m.spotifyDucking.set(true)
+        XCTAssertEqual(saved.state,.confirmed)
+        XCTAssertEqual(c.writes,[true,true,true])
+        XCTAssertFalse(m.lowerSpotifyDuringChat)
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test"))
+        await m.spotifyVolume.waitForPendingChanges()
+        XCTAssertEqual(player.writes,[])
+        await m.spotifyVolume.shutdown(preservingVolume:false)
+    }
+
+    func testSpotifyDuckingChecksFreshOwnerBeforeFirstCapAndOnReconnect() async throws {
+        let player = Player(), c = Companion()
+        let m = try spotifyModel(player,c)
+        _ = await c.bridge.send("status")
+        m.lowerSpotifyDuringChat = true
+        c.value = true
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test"))
+        await settle { m.spotifyDucking.limitSuspended }
+        c.bridge.disconnected()
+        c.failRead = true
+        _ = await c.bridge.send("status")
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test",microphoneMuted:false))
+        await m.spotifyVolume.waitForPendingChanges()
+        XCTAssertTrue(player.writes.isEmpty)
+        XCTAssertTrue(m.lowerSpotifyDuringChat, "An external choice does not rewrite a legacy preference")
+        XCTAssertEqual(m.spotifyVolumeLimit,47)
+        c.failRead = false
+        _ = await c.bridge.send("status")
+        XCTAssertFalse(m.spotifyDucking.canEnableLimit)
+        m.spotifyDucking.observe(.init(presence:.inactive,callIdentifier:nil))
+        c.value = false
+        _ = await c.bridge.send("status")
+        XCTAssertTrue(m.spotifyDucking.canEnableLimit)
+        m.lowerSpotifyDuringChat = false
+        await m.spotifyVolume.shutdown(preservingVolume:false)
+    }
+
+    func testOlderLightsActionKeepsAnExplicitLimitAndCurrentVersionCanTakeOver() async throws {
+        let player = Player(), c = Companion()
+        let m = try spotifyModel(player,c)
+        c.value = nil
+        m.lowerSpotifyDuringChat = true
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test"))
+        await settle { m.spotifyVolume.message.contains("47") }
+        XCTAssertTrue(m.lowerSpotifyDuringChat)
+        XCTAssertEqual(player.writes, [47])
+        c.bridge.disconnected()
+        c.value = true
+        _ = await c.bridge.send("status")
+        await m.spotifyVolume.waitForPendingChanges()
+        XCTAssertEqual(player.writes, [47,83])
+        XCTAssertTrue(m.spotifyDucking.limitSuspended)
+        m.spotifyVolumeLimit = 49
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test",microphoneMuted:false))
+        await m.spotifyVolume.waitForPendingChanges()
+        XCTAssertEqual(player.writes, [47,83])
+        XCTAssertTrue(c.writes.isEmpty)
+        m.lowerSpotifyDuringChat = false
+        await m.spotifyVolume.shutdown(preservingVolume:false)
+    }
+
+    func testSpotifyDuckingRefusesWhenRestoreFailed() async throws {
+        let player = Player(), c = Companion()
+        let m = try spotifyModel(player,c)
+        m.lowerSpotifyDuringChat = true
+        m.spotifyDucking.observe(.init(presence:.active,callIdentifier:"test"))
+        await settle { m.spotifyVolume.message.contains("47") }
+        player.denied = true
+        let outcome = await m.spotifyDucking.set(true)
+        XCTAssertEqual(outcome.state, .unavailable)
+        XCTAssertTrue(c.writes.isEmpty)
+        XCTAssertFalse(m.lowerSpotifyDuringChat)
+        XCTAssertEqual(player.permissionRequests,0)
+        player.denied = false
+        await m.spotifyVolume.shutdown(preservingVolume:false)
+    }
+
+    func testSpotifyDuckingSettingsShowCompanionState() async throws {
+        let player = Player(), c = Companion()
+        let m = try spotifyModel(player,c)
+        for (name,value,state) in [("ready",true,"ready"),("off",false,"off"),("unavailable",true,"unavailable")] {
+            c.value = value; c.state = state
+            _ = await c.bridge.send("status")
+            try await host(Form { Section("Spotify") { SpotifyVolumeSettings(model:m) } }.formStyle(.grouped),
+                           name:"spotify-ducking-"+name,width:360,height:580)
+            try await host(Form { GroupBox("Spotify volume during Voice") { SpotifyVolumeSettings(model:m) } },
+                           name:"spotify-gear-"+name,width:500,height:580,dark:false)
+        }
+        XCTAssertTrue(c.writes.isEmpty)
+        XCTAssertTrue(player.writes.isEmpty)
+        await m.spotifyVolume.shutdown(preservingVolume:false)
+    }
+
     func testSharedSpotifySettingsExplainCeilingWithoutChangingSavedValues() async throws {
         let player = Player()
         let model = try self.model(player)
+        model.fixtureLightSwitches(LumaBeatBridge { _, _ in throw LumaBeatBridge.Failure.unavailable })
         let oldLimit = model.spotifyVolumeLimit, oldEnabled = model.lowerSpotifyDuringChat
         for width in [CGFloat(500), 360] {
             try await host(Form { Section("Spotify") { SpotifyVolumeSettings(model: model) } }.formStyle(.grouped),

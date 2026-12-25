@@ -19,6 +19,14 @@ struct LumaBeatReport: Codable, Equatable {
     var musicApp, musicAppName, voiceSource: String?
     var musicLamps, voiceLamps: Int?
     var held, updating: Bool?
+    // Missing means an older companion. Hue availability is independent of audio.
+    var spotifyDucking: Bool?
+    var spotifyDuckingProtocol, spotifyDuckingDb: Int?
+    var spotifyDuckingState, spotifyDuckingReason: String?
+    var spotifyDuckingReductionDb: Double?
+    var supportsDucking: Bool {
+        spotifyDucking != nil && (spotifyDuckingProtocol == nil || spotifyDuckingProtocol == 1)
+    }
     var musicStatus: String?
     var commandPulseProtocol: Int?
     var commandPulseAvailable: Bool?
@@ -64,6 +72,9 @@ struct LumaBeatReport: Codable, Equatable {
         for (field,value) in [("mic",report.mic),("music",report.music),("replies",report.replies)] {
             if let wanted = request[field] as? Bool, value != wanted { throw LumaBeatBridge.Failure.unconfirmed }
         }
+        if let wanted = request["spotifyDucking"] as? Bool, report.spotifyDucking != wanted {
+            throw LumaBeatBridge.Failure.unconfirmed
+        }
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }
@@ -98,6 +109,11 @@ struct LumaBeatReport: Codable, Equatable {
     // Retain the process behind the last report only as a target. run()
     // still checks identity, path, signature and deadline on every request.
     private var reportOwner: pid_t?
+    var currentReport: LumaBeatReport? {
+        guard let owner = reportOwner, instance == owner else { return nil }
+        return report
+    }
+    var onSpotifyDucking: ((Bool) -> Void)?
     private func launch(_ data: Data, before deadline: Double, owner: pid_t,
                         priority: TaskPriority) -> Task<Data, Error> {
         if let testExchange { return Task(priority: priority) { try await testExchange(data, deadline) } }
@@ -359,10 +375,11 @@ struct LumaBeatReport: Codable, Equatable {
             let read = await send("status", before: deadline)
             guard current() else { return unknown }
             guard write.state == .confirmed || timedOut else { return write }
-            guard read.state == .confirmed, let report, report.available else {
+            guard read.state == .confirmed, let report = currentReport,
+                  fields["spotifyDucking"] != nil || report.available else {
                 return timedOut ? write : .init(.unknown, message: read.message ?? detail)
             }
-            if report.updating != true {
+            if fields["spotifyDucking"] != nil || report.updating != true {
                 return accepts(report) ? read : (timedOut ? write : unknown)
             }
             guard Date().timeIntervalSince1970 + 0.15 < deadline else { break }
@@ -441,7 +458,12 @@ struct LumaBeatReport: Codable, Equatable {
         guard !busy else { return .init(.conflict, message: "The Lights Action app is still responding.") }
         guard before > Date().timeIntervalSince1970 else { return .init(.invalid, message: "The request expired.") }
         if operation == "set" {
-            guard !arguments.isEmpty, Set(arguments.keys).isSubset(of: ["music","mic","replies","room","leadMs"]) else {
+            if arguments["spotifyDucking"] != nil {
+                guard arguments.count == 1, arguments["spotifyDucking"] is Bool,
+                      currentReport?.supportsDucking == true else {
+                    return .init(.invalid, message: "Check Spotify volume in Lights Action first.")
+                }
+            } else if arguments.isEmpty || !Set(arguments.keys).isSubset(of: ["music","mic","replies","room","leadMs"]) {
                 return .init(.invalid, message: "Choose a setting for the Lights Action app.")
             }
             if let room = arguments["room"] as? String, room != "all", UUID(uuidString: room) == nil {
@@ -465,12 +487,13 @@ struct LumaBeatReport: Codable, Equatable {
             let bytes = try JSONSerialization.data(withJSONObject: request)
             guard let owner = instance else { throw Failure.unavailable }
             let reply = try await exchange(bytes, before, owner: owner)
-            guard epoch == generation else { return .init(.unavailable, message: detail) }
+            guard epoch == generation, owner == instance else { return .init(.unavailable, message: detail) }
             if case .refused(let reason) = Self.refusal(reply) { throw Failure.refused(reason) }
             let result = try LumaBeatReport.read(reply,request: request)
             if !result.replies { lastHint = nil }
             reportOwner = owner
             if report != result { report = result }
+            if let enabled = result.spotifyDucking { onSpotifyDucking?(enabled) }
             if detail != result.status { detail = result.status }
             submitHint()
             var values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String:Any] ?? [:]

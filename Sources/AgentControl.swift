@@ -105,9 +105,14 @@ import Foundation
             }
         }
         operations["lumaBeat.set"] = Operation(kind: "action", fields: [:], optionalFields: [
-            "music": .bool, "replies": .bool, "mic": .bool, "room": .text, "leadMs": .integer(LumaBeatReport.lagRange)
+            "music": .bool, "replies": .bool, "mic": .bool, "room": .text, "leadMs": .integer(LumaBeatReport.lagRange),
+            "spotifyDucking": .bool
         ]) { [model] request in
-            await model.lumaBeat.send("set", arguments: request.arguments, before: request.expires)
+            if let value = request.arguments["spotifyDucking"] as? Bool {
+                guard request.arguments.count == 1 else { throw HControlFailure.invalid("Change Spotify volume separately.") }
+                return await model.spotifyDucking.set(value, before: request.expires)
+            }
+            return await model.lumaBeat.send("set", arguments: request.arguments, before: request.expires)
         }
         add("micLight.commandPulseCheck") { [model] request in
             await model.lumaBeat.checkCommandPulse(before: request.expires)

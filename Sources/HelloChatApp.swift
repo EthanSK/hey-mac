@@ -2055,29 +2055,72 @@ struct PhraseFields: View, Equatable {
 // The command gear and Settings compose the same Spotify controls and saved limit. — GPT-6.1 Sol
 struct SpotifyVolumeSettings: View {
     @ObservedObject var model: GateModel
+    @ObservedObject private var bridge: LumaBeatBridge
+    @ObservedObject private var ducking: SpotifyDucking
+
+    init(model: GateModel) {
+        self.model = model
+        bridge = model.lumaBeat
+        ducking = model.spotifyDucking
+    }
+
+    private var explanation: String {
+        if ducking.changing { return "Updating Lights Action…" }
+        if let problem = ducking.problem { return problem }
+        guard bridge.instance != nil else { return "Open Lights Action to lower Spotify only during spoken replies." }
+        guard let status = bridge.currentReport else {
+            return bridge.busy ? "Checking Lights Action…" : "Couldn’t check Spotify volume in Lights Action."
+        }
+        guard status.supportsDucking, let enabled = status.spotifyDucking else { return "Update Lights Action to lower Spotify only during spoken replies." }
+        if enabled {
+            switch status.spotifyDuckingState {
+            case "unavailable": return "On, but unavailable. Check the audio settings in Lights Action."
+            case "ducking": return "Lights Action is lowering Spotify for a Codex reply."
+            default: return "Lights Action lowers Spotify during replies and brings it back afterwards. Adjust the amount in Lights Action."
+            }
+        }
+        return "Lights Action keeps your usual volume while you speak. Turning this on switches off the call limit."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let limit = $model.spotifyVolumeLimit.changes(in: 0...100)
+            Toggle("Lower Spotify while Codex speaks", isOn: Binding(
+                get: { bridge.currentReport?.spotifyDucking == true },
+                set: { value in Task { await ducking.set(value) } }))
+                .accessibilityIdentifier("spotifyDucking")
+                .disabled(bridge.currentReport?.supportsDucking != true || ducking.changing)
+                .help("Lower Spotify while Codex speaks. Adjust the amount in Lights Action.")
+            Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("spotifyDuckingExplanation")
+            Divider()
             Toggle("Set volume during Voice", isOn: $model.lowerSpotifyDuringChat)
+                .disabled(ducking.changing || (!model.lowerSpotifyDuringChat && !ducking.canEnableLimit))
                 .accessibilityIdentifier("lowerSpotifyDuringChat")
                 .help("Limit Spotify volume during Voice. If it’s already quieter, it stays quieter.")
-            HStack {
-                Text("Maximum volume")
-                Spacer()
-                TextField("Percent", value: limit, format: .number)
-                    .labelsHidden().multilineTextAlignment(.trailing).frame(width: 48)
-                    .accessibilityLabel("Maximum Spotify volume during Voice, percent").accessibilityIdentifier("spotifyVolumeLimit")
-                    .help("Highest Spotify volume during Voice, from 0 to 100.")
-                Text("%")
-                Stepper("Maximum Spotify volume during Voice", value: limit, in: 0...100).labelsHidden()
-                    .help("Highest Spotify volume during Voice, from 0 to 100.")
+            if ducking.limitSuspended {
+                Text("Call limit inactive · Saved maximum \(model.spotifyVolumeLimit)%")
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("Maximum volume")
+                    Spacer()
+                    TextField("Percent", value: limit, format: .number)
+                        .labelsHidden().multilineTextAlignment(.trailing).frame(width: 48)
+                        .accessibilityLabel("Maximum Spotify volume during Voice, percent").accessibilityIdentifier("spotifyVolumeLimit")
+                        .help("Highest Spotify volume during Voice, from 0 to 100.")
+                    Text("%")
+                    Stepper("Maximum Spotify volume during Voice", value: limit, in: 0...100).labelsHidden()
+                        .help("Highest Spotify volume during Voice, from 0 to 100.")
+                }
+                Text("This is the maximum Spotify volume during Voice. A louder starting volume is lowered to this number; a quieter starting volume stays lower.")
+                    .foregroundStyle(.secondary).accessibilityIdentifier("spotifyVoiceVolumeExplanation")
+                Text("Normal uses the saved volume from before Voice lowered it. Lower or Lowered uses this maximum. Muting the microphone or silencing Voice restores normal volume. A number is a manual choice that stays after the call.")
+                    .foregroundStyle(.secondary)
             }
-            Text("This is the maximum Spotify volume during Voice. A louder starting volume is lowered to this number; a quieter starting volume stays lower.")
-                .foregroundStyle(.secondary).accessibilityIdentifier("spotifyVoiceVolumeExplanation")
-            Text("Normal uses the saved volume from before Voice lowered it. Lower or Lowered uses this maximum. Muting the microphone or silencing Voice restores normal volume. A number is a manual choice that stays after the call.")
-                .foregroundStyle(.secondary)
             SpotifyVolumeStatus(volume: model.spotifyVolume)
         }
+        .task { await model.micLight.refreshVisibleCompanion() }
     }
 }
 
