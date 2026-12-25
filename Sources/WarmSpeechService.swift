@@ -213,23 +213,28 @@ final class WarmSpeechService: @unchecked Sendable {
         lock.lock()
         guard !ended else { lock.unlock(); return }
         ended = true
-        let owned = descriptors
-        let paths = sockets; sockets.removeAll()
         let timer = expiry; expiry = nil
+        // Both the creator exit callback and the bootstrap reader can retire
+        // this worker. Neither may reach process exit while the other still
+        // owns a socket path. Finish cleanup before exposing the stopped state.
+        // Keep the descriptors pinned across shutdown too. Readers close
+        // their own descriptors after waking, never a reused number.
+        for fd in descriptors { shutdown(fd, SHUT_RDWR) }
+        removeSocketsLocked()
         lock.unlock()
         timer?.cancel()
         previousExit.signal()
-        for fd in owned { shutdown(fd, SHUT_RDWR) }
-        // Blocked readers still own their descriptors. Shutdown wakes them; the
-        // service retains the numbers until its queues finish instead of closing
-        // them under a read and risking descriptor reuse. — GPT-6.1 Sol
-        for (url, device, inode) in paths {
+    }
+
+    // Only the two local listener paths ever enter this collection.
+    private func removeSocketsLocked(at path: String? = nil) {
+        sockets.removeAll { url, device, inode in
+            guard path == nil || url.path == path else { return false }
             var current = stat()
             if lstat(url.path, &current) == 0, current.st_dev == device, current.st_ino == inode,
                current.st_uid == geteuid(), (current.st_mode & S_IFMT) == S_IFSOCK { unlink(url.path) }
+            return true
         }
-        // A production worker exits itself through retire after ownership loss.
-        // Finite fixtures release these descriptors when all readers drop self.
     }
 
     private func validateDirectory() throws {
@@ -265,15 +270,8 @@ final class WarmSpeechService: @unchecked Sendable {
     }
     private func releaseListener(_ fd: Int32, path: String) {
         release(fd)
-        lock.lock()
-        let owned = sockets.filter { $0.0.path == path }
-        sockets.removeAll { $0.0.path == path }
-        lock.unlock()
-        for (url, device, inode) in owned {
-            var current = stat()
-            if lstat(url.path, &current) == 0, current.st_dev == device, current.st_ino == inode,
-               current.st_uid == geteuid(), current.st_mode & S_IFMT == S_IFSOCK { unlink(url.path) }
-        }
+        lock.lock(); defer { lock.unlock() }
+        removeSocketsLocked(at: path)
     }
     private func armExpiry(_ deadline: Double, perform: @escaping @Sendable () -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
