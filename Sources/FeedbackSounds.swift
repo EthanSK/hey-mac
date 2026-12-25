@@ -211,6 +211,7 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
         // OI-178/OI-186: absolute Set zoom owns its own cue and preference key, separate from the
         // Zoom in/out sweeps. Asset from scripts/make-feedback-sounds.py. — Claude Opus 5.5
         case setZoom = "SetZoom"
+        case quitApp = "QuitApp", minimiseApp = "MinimiseApp", fullScreenApp = "FullScreenApp"
     }
     // Bundled non-slot defaults stay typed. Named custom actions instead own
     // stable recipes in CustomCommandSound.Store; the old CustomScript asset
@@ -607,6 +608,9 @@ extension PhraseSlot {
         case .fullWindowPhrase: return .snapFull
         case .switchAppPhrase: return .switchApp
         case .openAppPhrase: return .openApp
+        case .quitAppPhrase: return .quitApp
+        case .minimiseAppPhrase: return .minimiseApp
+        case .fullScreenAppPhrase: return .fullScreenApp
         case .zoomInPhrase: return .zoomIn
         case .zoomOutPhrase: return .zoomOut
         case .setZoomPhrase: return .setZoom

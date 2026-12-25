@@ -204,7 +204,7 @@ enum CommandFixtureExecution {
     }
     func ownsApp(_ action: String) -> Bool {
         guard case .appOwner = self else { return false }
-        return action == "app"
+        return action == "app" || PhraseSlot(rawValue: action)?.isAppAction == true
     }
     // R6: spoken Show Voice runs its real owner (GateModel.repeatShowVoice and
     // ShowVoiceCommand.perform) on these injected fake ports: no call read, URL, focus or AX.
@@ -1248,27 +1248,40 @@ private extension SpokenCommandJournal.Phase {
             patterns(for: placement.slot).map { (placement, $0) }
         }
     }
+    private var appActionPrefixes: [(AppControlAction, PhrasePattern)] {
+        AppControlAction.allCases.flatMap { NamedAppAction.prefixes($0, phrases: patterns(for: $0.slot)) }
+    }
 
     // A recognizer rollover after "Codex" must still allow "right half"
     // even when "Codex width half" is saved. Only expand a competing prefix
     // at a boundary. NamedWindowSnap resolves the whole request as usual.
-    private func sharedWindowForms(_ tail: [String]) -> [CommandRecognitionContext.Form] {
-        let suffixes = windowSizeSuffixes
-        guard !suffixes.isEmpty, !tail.isEmpty else { return [] }
+    // "Quit" and then "Safari" is the same case with the words the other way round.
+    private func sharedAppForms(_ tail: [String]) -> [CommandRecognitionContext.Form] {
+        let suffixes = windowSizeSuffixes, actions = appActionPrefixes
+        guard !(suffixes.isEmpty && actions.isEmpty), !tail.isEmpty else { return [] }
         let prefix = tail.joined()
+        func spellings(_ pattern: PhrasePattern) -> [[String]] {
+            PhraseMatcher.knownSpellings(for: pattern.text, similar: pattern.similar,
+                ending: pattern.ending, dictionaries: pattern.dictionaries).map(PhraseMatcher.words)
+        }
+        func overlaps(_ words: [String]) -> Bool {
+            let key = words.joined()
+            return !key.isEmpty && (key.hasPrefix(prefix) || prefix.hasPrefix(key))
+        }
+        let verbs = actions.flatMap { spellings($0.1) }.filter(overlaps)
         var result: [CommandRecognitionContext.Form] = []
+        func add(_ words: [String]) {
+            let form = CommandRecognitionContext.Form(words: words, takesArgument: false)
+            if form.relation(tail[...]) == .partial { result.append(form) }
+        }
         for app in desktopCommands.snapCandidates {
             for name in appNameSpellings.acceptedNames(for: app) {
                 let words = PhraseMatcher.words(name)
-                let key = words.joined()
-                guard !key.isEmpty, key.hasPrefix(prefix) || prefix.hasPrefix(key) else { continue }
+                guard !words.isEmpty else { continue }
+                for verb in verbs { add(verb + words) }
+                guard overlaps(words) else { continue }
                 for (_, pattern) in suffixes {
-                    let spellings = PhraseMatcher.knownSpellings(for: pattern.text, similar: pattern.similar,
-                        ending: pattern.ending, dictionaries: pattern.dictionaries)
-                    for spelling in spellings {
-                        let form = CommandRecognitionContext.Form(words: words + PhraseMatcher.words(spelling), takesArgument: false)
-                        if form.relation(tail[...]) == .partial { result.append(form) }
-                    }
+                    for spelling in spellings(pattern) { add(words + spelling) }
                 }
             }
         }
@@ -1300,6 +1313,7 @@ private extension SpokenCommandJournal.Phase {
         case .forwardPhrase: return historyDetectors.finalizationWait(.forward, range: range)
         case .showVoicePhrase: return showVoiceDetector.finalizationWait(over: range)
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return snapDetector.finalizationWait(over: range)
+        case .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase: return appActionDetector.finalizationWait(over: range)
         case .showTranscriptionPhrase: return showTranscriptionDetector.finalizationWait(over: range)
         case .agentFlowPhrase: return agentFlowDetector.finalizationWait(over: range)
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.finalizationWait(over: range)
@@ -1917,6 +1931,10 @@ private extension SpokenCommandJournal.Phase {
     private(set) var lumaBeat = LumaBeatBridge()
     private var snapDetector = StandaloneWake()
     private var snapMatches: [NamedWindowSnap] = []
+    // Separate from snapDetector: “Safari full screen Safari” must not count the words of one
+    // request as already used by the other.
+    private var appActionDetector = StandaloneWake()
+    private var appActionMatches: [NamedAppAction] = []
     private var lightDetector = StandaloneWake()
     private(set) var lightActions: [MicLightAction] = []
     // Match full disabled forms as blockers. A removed “Stop Lights Action
@@ -2304,6 +2322,15 @@ private extension SpokenCommandJournal.Phase {
     }
     @Published var fullWindowPhrase = PhraseSlot.fullWindowPhrase.savedValue() {
         didSet { UserDefaults.standard.set(fullWindowPhrase, forKey: PhraseSlot.fullWindowPhrase.rawValue); updatePhrases() }
+    }
+    @Published var quitAppPhrase = PhraseSlot.quitAppPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(quitAppPhrase, forKey: PhraseSlot.quitAppPhrase.rawValue); updatePhrases() }
+    }
+    @Published var minimiseAppPhrase = PhraseSlot.minimiseAppPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(minimiseAppPhrase, forKey: PhraseSlot.minimiseAppPhrase.rawValue); updatePhrases() }
+    }
+    @Published var fullScreenAppPhrase = PhraseSlot.fullScreenAppPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(fullScreenAppPhrase, forKey: PhraseSlot.fullScreenAppPhrase.rawValue); updatePhrases() }
     }
     @Published var zoomInPhrase = PhraseSlot.zoomInPhrase.savedValue() {
         didSet { UserDefaults.standard.set(zoomInPhrase, forKey: "zoomInPhrase"); updatePhrases() }
@@ -3357,7 +3384,7 @@ private extension SpokenCommandJournal.Phase {
         (configuredPatterns[.showTranscriptionPhrase] ?? []).contains { customOwnsNewStockPhrase($0, slot: .showTranscriptionPhrase) }
     }
     var phrasePatterns: [PhrasePattern] {
-        PhraseSlot.allCases.filter { !$0.isWindowSize }.flatMap { patterns(for: $0) } + snapMatches.map(\.pattern) + activeSwitchInputCommands.map(\.pattern) + activeSpeakerCommands.map(\.pattern) + notificationChatPatterns + lightActions.map(\.pattern)
+        PhraseSlot.allCases.filter { !$0.isWindowSize && !$0.isAppAction }.flatMap { patterns(for: $0) } + snapMatches.map(\.pattern) + appActionMatches.map(\.pattern) + activeSwitchInputCommands.map(\.pattern) + activeSpeakerCommands.map(\.pattern) + notificationChatPatterns + lightActions.map(\.pattern)
     }
     // Every phrase for an audio action, with the section that owns it, so the cue follows the match.
     private func patterns(for action: VoiceAudioPhrase) -> [(slot: PhraseSlot, pattern: PhrasePattern)] {
@@ -3457,6 +3484,9 @@ private extension SpokenCommandJournal.Phase {
         case .topHalfPhrase: return \.topHalfPhrase
         case .bottomHalfPhrase: return \.bottomHalfPhrase
         case .fullWindowPhrase: return \.fullWindowPhrase
+        case .quitAppPhrase: return \.quitAppPhrase
+        case .minimiseAppPhrase: return \.minimiseAppPhrase
+        case .fullScreenAppPhrase: return \.fullScreenAppPhrase
         case .zoomInPhrase: return \.zoomInPhrase
         case .zoomOutPhrase: return \.zoomOutPhrase
         case .setZoomPhrase: return \.setZoomPhrase
@@ -3805,7 +3835,7 @@ private extension SpokenCommandJournal.Phase {
             let continued = canContinue
                 && self.commandContext.boundary(rollover: self.listener.boundaryContinuousRollover, quiet: self.listener.boundaryPause,
                     forms: forms, titlePrefix: self.showChatDetector.protectedPrefix, pendingAppName: self.appCommandDetector.pendingNameRange != nil,
-                    sharedPrefixForms: self.sharedWindowForms)
+                    sharedPrefixForms: self.sharedAppForms)
             if continued {
                 self.commandContext.retainBoundaryRefusals(from: discarded)
                 self.updateCommandOwners()
@@ -4885,6 +4915,42 @@ private extension SpokenCommandJournal.Phase {
                 detail: result.message, hasDispatched: !refused)
         }
     }
+    // Repeat count uses the same scheduler as Open. A repeat of Quit checks the original
+    // process, never sending another quit over a save dialog or after the app reopens.
+    private func performAppAction(_ match: NamedAppAction, id: UUID) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let spellings = appNameSpellings
+            var transferRefused = false
+            if match.action == .quit && !repetitions.isFirst(id) {
+                guard transferSpeech(id) else { return }
+                let result = await desktopCommands.quitStatus(match.app)
+                finishCommand(id, result.diagnostic == "confirmed" ? .confirmed : .submitted,
+                              detail: result.message, hasDispatched: false)
+                return
+            }
+            let result = await desktopCommands.control(match, spellings: spellings, valid: {
+                !self.quitting && self.commandAvailability.isEnabled(match.action.slot) && self.repetitions.shouldRun(id)
+                    && self.appNameSpellings == spellings
+            }, willAttempt: {
+                let allowed = self.transferSpeech(id)
+                transferRefused = !allowed
+                return allowed
+            })
+            Diagnostics.shared.record("desktop.app.control", info: ["action": match.action.rawValue, "outcome": result.diagnostic])
+            if transferRefused { return } // transferSpeech already closed this step.
+            let phase: SpokenCommandJournal.Phase
+            switch result.diagnostic {
+            case "confirmed", "already": phase = .confirmed
+            case "waiting": phase = .submitted
+            case "unconfirmed": phase = .unknown
+            case "expired": phase = .superseded
+            default: phase = .failedBeforeDispatch
+            }
+            finishCommand(id, phase, detail: result.message,
+                hasDispatched: ["confirmed", "waiting", "unconfirmed"].contains(result.diagnostic))
+        }
+    }
     private func performAppCommands(_ candidates: [AppCommandCandidate], receipt: UUID? = nil) {
         for candidate in candidates {
             let target = appNameSpellings.commandTarget(candidate.name)
@@ -5439,6 +5505,8 @@ private extension SpokenCommandJournal.Phase {
             return Set(switchInputNamedMicrophones.commands(prefixes: prefixes).map { PhraseList.key($0.pattern.text) })
         }
         return configuredPatterns.filter { $0.key != slot }.contains { entry in
+            // “Quit app” alone does nothing, and a saved “Quit …” command keeps its own words.
+            if entry.key.isAppAction { return false }
             if entry.key.isWindowSize {
                 // A suffix by itself has no action and cannot reserve an unrelated script.
                 guard entry.key == .rightHalfPhrase, commandAvailability.isEnabled(entry.key),
@@ -5611,6 +5679,8 @@ private extension SpokenCommandJournal.Phase {
         showVoiceDetector.reset()
         snapDetector.reset()
         snapMatches.removeAll()
+        appActionDetector.reset()
+        appActionMatches.removeAll()
         showTranscriptionDetector.reset()
         agentFlowDetector.reset()
         stopAgentFlowDetector.reset()
@@ -5675,7 +5745,7 @@ private extension SpokenCommandJournal.Phase {
         // R9 (Astra finding 1): value owners carry their own argument grammar into the continuation
         // search, so a malformed older value prefix is passed over for a later real owner. Titles,
         // app names and rewind durations keep accepting any words (nil). — Claude Opus 5.5
-        let commands = PhraseSlot.allCases.filter { !$0.isWindowSize }.flatMap { slot in
+        let commands = PhraseSlot.allCases.filter { !$0.isWindowSize && !$0.isAppAction }.flatMap { slot in
             patterns(for: slot).map { ($0, slot.takesSpokenArgument, false, [.switchAppPhrase, .openAppPhrase, .showChatPhrase].contains(slot),
                                       ValueArgumentContinuation.predicate(for: slot)) }
         } + (activeSpeakerCommands + activeSwitchInputCommands).map { ($0.pattern, false, true, false, nil as ((ArraySlice<String>) -> Bool)?) }
@@ -6676,6 +6746,7 @@ private extension SpokenCommandJournal.Phase {
         historyDetectors.audio(level: level, seconds: seconds, at: audioTime)
         showVoiceDetector.audio(level: level, seconds: seconds, at: audioTime)
         snapDetector.audio(level: level, seconds: seconds, at: audioTime)
+        appActionDetector.audio(level: level, seconds: seconds, at: audioTime)
         showTranscriptionDetector.audio(level: level, seconds: seconds, at: audioTime)
         agentFlowDetector.audio(level: level, seconds: seconds, at: audioTime)
         stopAgentFlowDetector.audio(level: level, seconds: seconds, at: audioTime)
@@ -6844,6 +6915,19 @@ private extension SpokenCommandJournal.Phase {
         return pause
     }
 
+    // A phrase you already use keeps its words. A saved “Quit Safari” command, or another
+    // command's phrase edited to that, runs instead of the newer Quit app. A phrase wholly inside
+    // the request, such as a saved “Safari”, does not take it over.
+    private func ownsAppActionWords(_ range: Range<Int>, in words: [String]) -> Bool {
+        let customs = customScriptPhrases?.occurrences(in: words) ?? []
+        if customs.contains(where: { custom in
+            custom.range.overlaps(range) && (custom.range == range || custom.range.clamped(to: range) != custom.range)
+        }) { return true }
+        return phrasePatterns.contains { pattern in
+            if let slot = pattern.registeredSlot, slot.isWindowSize || slot.isAppAction { return false }
+            return pattern.matches(in: words).contains { $0.start <= range.lowerBound && range.upperBound <= $0.end }
+        }
+    }
     private func updateCommandOwners() {
         let text = commandContext.text, timings = commandContext.spans
         let words = PhraseMatcher.words(text)
@@ -6856,8 +6940,13 @@ private extension SpokenCommandJournal.Phase {
         // R9 (Astra finding 2): each parsed value carries its real owner, trigger and match kind
         // from its own parser, so the resolver never assigns it to another same-start trigger.
         // R12 F6/G4: through the one shared source the transcript highlighter also reads.
-        snapMatches = NamedWindowSnap.matches(words: words, suffixes: windowSizeSuffixes,
+        let fullClock = commandContext.occurrenceTimings
+        let sentenceBreaks = CommandEnding.sentenceBreaks(in: fullClock, words: words)
+        let snaps = NamedWindowSnap.matches(words: words, suffixes: windowSizeSuffixes,
             spellings: appNameSpellings, running: { desktopCommands.snapCandidates }, custom: customScriptPhrases)
+        let actions = NamedAppAction.matches(words: words, prefixes: appActionPrefixes, spellings: appNameSpellings,
+            running: { desktopCommands.snapCandidates }, reserved: { ownsAppActionWords($0, in: words) })
+        (snapMatches, appActionMatches) = NamedWindowSnap.separating(snaps, from: actions, breaks: sentenceBreaks)
         let registered = phrasePatterns
         let completeArguments = ValueArgumentEvidence.arguments(in: text, timings: timings, patterns: registered)
         // LITERAL POLICY: one shared sequence from the actual enabled registry, including full
@@ -6870,8 +6959,6 @@ private extension SpokenCommandJournal.Phase {
             utteranceStart: commandContext.sentenceBeginning, rejectionWords: commandRejectionWords,
             utteranceEnded: commandContext.finalized)
         commandContext.sequence = commandSequence
-        let fullClock = commandContext.occurrenceTimings
-        let sentenceBreaks = CommandEnding.sentenceBreaks(in: fullClock, words: words)
         showChatDetector.update(text, at: Diagnostics.now, patterns: showChatPrefixes, timings: timings) { range in
             // A pause in “Open app Show Chat” may make the name sound like a new command.
             // Ask the app parser about that occurrence without consuming or dispatching it.
@@ -6998,8 +7085,10 @@ private extension SpokenCommandJournal.Phase {
         ending.tailPause = trailingPause(ending, scope: playbackScope, clock: fullClock)
         // Playback cannot resolve a dictation recipient. Never ask the browser
         // to bypass the destination window, even when sentence timing is off.
+        // Quit, Minimise and Full screen need both pauses whatever is playing, so don't ask either.
+        let ignoresPlayback = currentTiming.both.intersection(CommandTimingSettings.alwaysPaused)
         let reads = commandPlayback.observe(candidates.filter {
-            $0.key != PhraseSlot.sendAgentFlowPhrase.rawValue && timing.contains($0.key)
+            $0.key != PhraseSlot.sendAgentFlowPhrase.rawValue && timing.contains($0.key) && !ignoresPlayback.contains($0.key)
         }, scope: playbackScope,
             words: words, clock: fullClock, now: Int(Date().timeIntervalSince1970 * 1000))
         ending.playback = commandPlayback
@@ -7039,6 +7128,7 @@ private extension SpokenCommandJournal.Phase {
         historyDetectors.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         showVoiceDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         snapDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
+        appActionDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         showTranscriptionDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         agentFlowDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         if !lightPatterns.isEmpty { lightDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings) }
@@ -7084,6 +7174,7 @@ private extension SpokenCommandJournal.Phase {
             return videoPhraseDetectors.permitsRepeat(video, in: range)
         case .showVoicePhrase: return showVoiceDetector.permitsFixedRepeat(in: range)
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return snapDetector.permitsFixedRepeat(in: range)
+        case .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase: return appActionDetector.permitsFixedRepeat(in: range)
         case .showTranscriptionPhrase: return showTranscriptionDetector.permitsFixedRepeat(in: range)
         case .agentFlowPhrase: return agentFlowDetector.permitsFixedRepeat(in: range)
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.permitsFixedRepeat(in: range)
@@ -7253,6 +7344,7 @@ private extension SpokenCommandJournal.Phase {
             historyDetectors.cancelPending(aliases: historyPatterns, endPatterns: endPatterns)
             showVoiceDetector.cancelPending(patterns: patterns(for: .showVoicePhrase), endPatterns: endPatterns)
             snapDetector.cancelPending(patterns: snapMatches.map(\.pattern), endPatterns: endPatterns)
+            appActionDetector.cancelPending(patterns: appActionMatches.map(\.pattern), endPatterns: endPatterns)
             showTranscriptionDetector.cancelPending(patterns: patterns(for: .showTranscriptionPhrase), endPatterns: endPatterns)
             agentFlowDetector.cancelPending(patterns: patterns(for: .agentFlowPhrase), endPatterns: endPatterns)
             lightDetector.cancelPending(patterns: lightPatterns, endPatterns: endPatterns)
@@ -7589,10 +7681,37 @@ private extension SpokenCommandJournal.Phase {
                         measuredFinalizationWait: occurrence.finalizationWait, revealHome: false,
                         serialGroup: "desktop.snap", startsAtOwner: true,
                         onAccepted: { [self] _ in
-                            highlightAppName(PhraseMatcher.words(match.name), at: occurrence.words.lowerBound, action: key)
+                            self.highlightAppName(PhraseMatcher.words(match.name), at: occurrence.words.lowerBound, action: key)
                         },
                         repeatAction: { [weak self] in self?.performWindowSnap(match, id: $0) }) {
                         performWindowSnap(match, id: id)
+                    }
+                }
+            }
+        }
+        let appActions = appActionMatches.map(\.pattern)
+        if let first = appActions.first,
+           appActionDetector.poll(at: Diagnostics.now, phrase: first.text, similar: false, rejectNegated: true,
+                patterns: appActions, directOnly: true, collectOccurrences: true, utteranceEnded: utteranceEnded) {
+            for occurrence in appActionDetector.occurrences {
+                guard let i = occurrence.patternIndex, appActionMatches.indices.contains(i),
+                      !commandContext.claimedByApp(in: occurrence.words),
+                      !commandContext.claimedByCustom(in: occurrence.words) else { continue }
+                let match = appActionMatches[i]
+                starts.add(covering: occurrence.words) { [self] in
+                    guard !quitting, commandAvailability.isEnabled(match.action.slot) else { return }
+                    let key = match.action.slot.rawValue
+                    // Requests for one app wait for each other. A different app doesn't wait for
+                    // an app that is asking about unsaved work.
+                    if let id = reserveSpeech(key, target: match.app.id, range: occurrence.words,
+                        measuredFinalizationWait: occurrence.finalizationWait, revealHome: false,
+                        serialGroup: "desktop.app." + match.app.id, startsAtOwner: true,
+                        onAccepted: { [self] _ in
+                            let offset = match.nameStart - match.range.lowerBound
+                            self.highlightAppName(PhraseMatcher.words(match.name), at: occurrence.words.lowerBound + offset, action: key)
+                        },
+                        repeatAction: { [weak self] in self?.performAppAction(match, id: $0) }) {
+                        performAppAction(match, id: id)
                     }
                 }
             }

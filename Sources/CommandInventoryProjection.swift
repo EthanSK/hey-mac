@@ -63,7 +63,7 @@ import Foundation
             let rejection = commandRejectionWords.entry(for: group.id)
             row.rejectionWords = .init(before: rejection.before, after: rejection.after); row.rejectionWordsKey = group.id
             row.sentenceTimingEnabled = commandTiming.usesTiming(group.id, enabled: commandTimingEnabled)
-            if slot != .sendAgentFlowPhrase {
+            if slot.supportsRepeatCount {
                 row.repeats = .init(enabled: CommandRepetition.enabled(group.id), maximum: CommandRepetition.maximum,
                                     requiresTimes: slot.repeatCountRequiresTimes)
             }
@@ -119,7 +119,7 @@ import Foundation
             if !protected.isEmpty { row.beforeAndAfterPhrases = protected }
         }
         if slot == .switchInputPhrase { row.targets = inventoryInputs() }
-        if slot == .switchAppPhrase || slot == .openAppPhrase {
+        if slot == .switchAppPhrase || slot == .openAppPhrase || slot.isAppAction {
             // Dynamic installed/running app lookup remains at the real action. Explicitly empty
             // overrides are choices, so include the row even when no spelling survives.
             let ids = Set(AppNameSpellings.defaults.keys).union(appNameSpellings.overrides.keys)
@@ -288,6 +288,7 @@ private extension PhraseSlot {
         case .lightColourPhrase: return HueColour.allCases.map(\.rawValue).joined(separator: "/") + " or plus/minus 1…100% of a turn, or undo/redo"
         case .setZoomPhrase: return "25…500% or undo/redo (Chrome tab)"
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return "running app name BEFORE the phrase (Agentic Mouse)"
+        case .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase: return "running app name AFTER the phrase, up to \(AppCommandDetector.maximumNameWords) words; “app” is optional"
         case .switchAppPhrase, .openAppPhrase: return "app name, up to \(AppCommandDetector.maximumNameWords) words"
         case .showChatPhrase: return (model.showChatPinnedOnly ? "pinned " : "") + "chat title, up to \(ShowChatPhrase.maximumTitleWords) words"
         case .switchInputPhrase: return "[microphone name]"

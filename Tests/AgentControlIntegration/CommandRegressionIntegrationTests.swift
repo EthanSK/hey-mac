@@ -333,6 +333,9 @@ import XCTest
         desktop.verify = { _ in ledger.deny("desktop.verify"); return false }
         desktop.activate = { _ in ledger.deny("desktop.activate"); return false }
         desktop.open = { _ in ledger.deny("desktop.open"); return false }
+        desktop.quit = { _ in ledger.deny("desktop.quit"); return false }
+        desktop.isRunning = { _ in ledger.deny("desktop.isRunning"); return false }
+        desktop.changeWindow = { _, _ in ledger.deny("desktop.changeWindow"); return .refused }
         desktop.sleep = { _ in }
         desktop.zoom.frontmost = { Self.syntheticPID }
         desktop.zoom.session = { .interactive }
@@ -4118,6 +4121,78 @@ import XCTest
             XCTAssertEqual(fallback, expected[variant], "\(variant): the matching later claim's answer")
             let teardown = await teardownProblems(row, runs: runs)
             XCTAssertEqual(teardown.residue, 0)
+            XCTAssertTrue(teardown.problems.isEmpty, teardown.problems.joined(separator: "\n"))
+        }
+    }
+
+    // Exercise the real recogniser and receipt writer, including a polite quit that stays
+    // pending at an app's Save dialog. No window, user process or sound leaves this fixture.
+    func testNamedAppActionReceiptAndSingleDelivery() async throws {
+        for (text, slot, phase) in [
+            ("Quit Fixture Editor", PhraseSlot.quitAppPhrase, SpokenCommandJournal.Phase.confirmed),
+            ("Quit app Fixture Editor", .quitAppPhrase, .submitted),
+            ("Quit Pencil", .quitAppPhrase, .failedBeforeDispatch),
+            ("Quit Fixture Editor two times", .quitAppPhrase, .submitted),
+            ("Quit Pencil two times", .quitAppPhrase, .confirmed),
+            ("Minimise Fixture Editor two times", .minimiseAppPhrase, .confirmed),
+            ("Full screen Fixture Editor two times", .fullScreenAppPhrase, .confirmed),
+            ("Minimise Fixture Editor", .minimiseAppPhrase, .confirmed),
+            ("Minimize Pencil", .minimiseAppPhrase, .unknown),
+            ("Full screen Fixture Editor", .fullScreenAppPhrase, .confirmed),
+            ("Fullscreen Pencil", .fullScreenAppPhrase, .failedBeforeDispatch)
+        ] {
+            guard let profile = try regressionProfile() else { return }
+            Diagnostics.beginCommandFixtureScope()
+            defer { Diagnostics.shared.flush(); Diagnostics.endCommandFixtureScope() }
+            let runs = Runs()
+            let target = AppCandidate(id: "fixture.editor", names: ["Fixture Editor"],
+                url: URL(fileURLWithPath: "/Fixture/Editor.app"), pid: 54321)
+            let front = AppCandidate(id: "fixture.foreground", names: ["Fixture"], url: nil, pid: 54322)
+            var calls = [AppControlAction]()
+            let row = try makeRow("named-" + UUID().uuidString, profile: profile, appFixture: { env in
+                env.running = { [front, target] }
+                env.installed = { [] }
+                env.quit = { app in
+                    XCTAssertEqual(app, target)
+                    calls.append(.quit)
+                    return phase != .failedBeforeDispatch
+                }
+                env.isRunning = { app in
+                    XCTAssertEqual(app, target)
+                    return phase == .submitted
+                }
+                env.changeWindow = { app, verb in
+                    XCTAssertEqual(app, target)
+                    calls.append(verb)
+                    if phase == .unknown { return .unconfirmed }
+                    return phase == .confirmed ? .done : .unsupported
+                }
+            }, execution: .appOwner, soundEffects: true, preparePreferences: {
+                UserDefaults.standard.set([target.id: ["Pencil"]], forKey: AppNameSpellings.defaultsKey)
+            }, sink: runs.record)
+            _ = await row.model.desktopCommands.spellingChoices()
+            let speech = SpeakerOwnerSpeech()
+            speech.hear(text, row: row)
+            speech.republish(row: row)
+            let now = Diagnostics.now
+            row.model.commandFixtureQuiet(seconds: 1, capturedAt: now + 1,
+                inputTime: 2.0 + Double(PhraseMatcher.words(text).count) * 0.15, deadline: now + 5, nativeCustomGrouping: false)
+            let until = Diagnostics.now + 3
+            while row.engine.hasPendingWork && Diagnostics.now < until { await Task.yield() }
+            XCTAssertFalse(row.engine.hasPendingWork, text)
+            XCTAssertTrue(runs.values.isEmpty, text)
+            let count = text.hasSuffix("two times") && slot != .quitAppPhrase ? 2 : 1
+            XCTAssertEqual(calls.map(\.slot), Array(repeating: slot, count: count), text)
+            let roots = row.boundary.schedulerAdmissions.filter { $0.action == slot.rawValue }.map(\.id)
+            XCTAssertEqual(roots.count, 1, text)
+            if let root = roots.first {
+                assertOneStart(root, row: row)
+                XCTAssertEqual(row.boundary.startCues.first?.cue, slot.cue.rawValue, text)
+                let entry = try speakerOwnerEntry(root, row: row)
+                XCTAssertEqual(entry.phase, phase, text)
+            }
+            let teardown = await teardownProblems(row, runs: runs)
+            XCTAssertEqual(teardown.residue, 0, text)
             XCTAssertTrue(teardown.problems.isEmpty, teardown.problems.joined(separator: "\n"))
         }
     }

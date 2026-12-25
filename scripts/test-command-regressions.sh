@@ -7,7 +7,7 @@
 # R10 (Astra next-native-isolation and r10 reviews): the build keeps the caller's ordinary
 # environment and compiler caches and finishes before the profile exists. Only the child test
 # process gets the profile identities (HOME, CFFIXED_USER_HOME, CODEX_HOME, TMPDIR), through
-# `env -i`, and it runs exactly three named methods from the already-built bundle: no filter
+# `env -i`, and it runs exactly the selected methods from the already-built bundle: no filter
 # fallback, no rebuild, no other product. The runner validates the profile itself before any
 # preference or model access. A skip, an empty selection, a failure, any missing method receipt
 # or any measured counter outside its expectation fails the gate. Each method writes its own
@@ -57,19 +57,30 @@ title_receipt="$profile/command-regressions-receipt-show-chat-title.json"
 batch_receipt="$profile/command-regressions-receipt-voice-audio-batch.json"
 log="$profile/command-regressions.log"
 class="AgentControlIntegrationTests.CommandRegressionIntegrationTests"
-selected="$class/testEveryRegressionFixtureAtTheGateModelOwner,$class/testReplyBodyEchoAndTitleStayOwnedAtTheGateModelOwner,$class/testShowChatTitleArgumentStaysOwnedAtTheGateModelOwner,$class/testVoiceAudioBatchNeedsATransferableStepAtTheGateModelOwner,$class/testAppCueBelongsToAnAdmittedResolvedTarget,$class/testDirectCommandsDispatchWithoutAnExternalIntentVerdict,$class/testSendAgentFlowChoosesOneRecipientAtTheEndOfSpeech,$class/testAgentFlowRecordingUsesTheRealTypedOwnerAndPreservesOverlaps,$class/testAgentFlowRecordingDependencyAndFailedReceiptsCannotClaimSuccess"
+methods=(
+  testEveryRegressionFixtureAtTheGateModelOwner
+  testReplyBodyEchoAndTitleStayOwnedAtTheGateModelOwner
+  testShowChatTitleArgumentStaysOwnedAtTheGateModelOwner
+  testVoiceAudioBatchNeedsATransferableStepAtTheGateModelOwner
+  testAppCueBelongsToAnAdmittedResolvedTarget
+  testNamedAppActionReceiptAndSingleDelivery
+  testDirectCommandsDispatchWithoutAnExternalIntentVerdict
+  testSendAgentFlowChoosesOneRecipientAtTheEndOfSpeech
+  testAgentFlowRecordingUsesTheRealTypedOwnerAndPreservesOverlaps
+  testAgentFlowRecordingDependencyAndFailedReceiptsCannotClaimSuccess
+)
+ids=()
+for method in "${methods[@]}"; do ids+=("$class/$method"); done
+selected="${(j:,:)ids}"
 /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$profile/tmp/" HOME="$profile" CFFIXED_USER_HOME="$profile" \
   CODEX_HOME="$profile/.codex" HCHAT_CONTROL_FIXTURE_HOME="$profile" HCHAT_COMMAND_REGRESSION_RECEIPT="$receipt" \
   "$xctest_tool" -XCTest "$selected" "$bundle" 2>&1 | tee "$log"
 if grep -Eq "Test Case .*CommandRegressionIntegrationTests.* skipped|tests? skipped" "$log"; then
   echo "Command regression gate: a GateModel runner method was skipped" >&2; exit 1
 fi
-grep -Eq "Executed 9 tests, with 0 failures" "$log" \
-  || { echo "Command regression gate: the nine selected methods did not all run and pass" >&2; exit 1; }
-for method in testEveryRegressionFixtureAtTheGateModelOwner testReplyBodyEchoAndTitleStayOwnedAtTheGateModelOwner \
-              testShowChatTitleArgumentStaysOwnedAtTheGateModelOwner testVoiceAudioBatchNeedsATransferableStepAtTheGateModelOwner \
-              testAppCueBelongsToAnAdmittedResolvedTarget testDirectCommandsDispatchWithoutAnExternalIntentVerdict \
-              testSendAgentFlowChoosesOneRecipientAtTheEndOfSpeech testAgentFlowRecordingUsesTheRealTypedOwnerAndPreservesOverlaps testAgentFlowRecordingDependencyAndFailedReceiptsCannotClaimSuccess; do
+grep -Eq "Executed ${#methods[@]} tests, with 0 failures" "$log" \
+  || { echo "Command regression gate: the selected methods did not all run and pass" >&2; exit 1; }
+for method in "${methods[@]}"; do
   grep -Eq "Test Case .*$method.* passed" "$log" \
     || { echo "Command regression gate: $method did not pass" >&2; exit 1; }
 done

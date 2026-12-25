@@ -1719,6 +1719,9 @@ private extension PhraseSlot {
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase:
             return "Say “Codex window right” or “Safari top half”. Choose left, right, top, bottom or full. Full fills the usable space on the same display. Agentic Mouse needs Accessibility access. Top and bottom require version 1.4.23 or later."
         case .switchAppPhrase, .openAppPhrase: return "Say a phrase followed by an app name. Hey Mac opens it or brings it forward."
+        case .quitAppPhrase: return "Say “Quit app Safari” or “Quit Safari”. The app can still ask you to save your work. Hey Mac never force quits an app."
+        case .minimiseAppPhrase: return "Say “Minimise app Safari” or “Minimise Safari”. The app’s current window goes to the Dock. Needs Accessibility access."
+        case .fullScreenAppPhrase: return "Say “Full screen Safari” to put the app’s current window in macOS full screen. “Safari full screen” fills the desktop instead, through Agentic Mouse. Needs Accessibility access."
         case .switchInputPhrase: return "Switches the Mac microphone. Say a phrase followed by the name of a microphone you’ve added in this command’s settings. On its own, the phrase uses your command microphone or the choice in those settings. Speaker output stays the same."
         // OI-178/OI-186 (Chrome Zoom): drafted by Claude Sonnet per the product-copy guide's tooltip
         // rule, then checked against the zoom owner (GateModel.runZoom, ChromeZoomMath.range): an
@@ -2186,7 +2189,7 @@ struct CommandPhrasesView: View {
                             .accessibilityIdentifier(first.identifier + "Add")
                             .help("Add another way to say this command.")
                     }
-                    if slots.contains(.switchAppPhrase) {
+                    if slots.contains(where: { $0 == .switchAppPhrase || $0.isAppAction }) {
                         Button("App spellings…", systemImage: "textformat") { showingAppSpellings = true }
                             .accessibilityIdentifier("appSpellingsButton")
                             .help("Edit other names Hey Mac accepts for each app.")
@@ -2207,7 +2210,7 @@ struct CommandPhrasesView: View {
                             }.padding().frame(minWidth: 300).hchatSheet()
                         }
                 }
-                if let first = slots.first, first != .sendAgentFlowPhrase {
+                if let first = slots.first, first.supportsRepeatCount {
                     RepeatCountToggle(command: first.rawValue, example: repeatExample(first))
                 }
                 if let first = slots.first, let command = HomeCommand.containing(first), CommandPlurals.applies(to: command) {
@@ -2236,7 +2239,7 @@ struct CommandPhrasesView: View {
                     Text("On: searches the current Codex sidebar’s pinned chats. Off: includes other local Codex chats. Similar names need a clear best match. This opens the chat without starting Voice.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let slot = slots.first(where: { $0 == .switchAppPhrase || $0 == .spotifyVolumePhrase || $0 == .outputVolumePhrase || $0 == .youtubeVolumePhrase || $0 == .setSpeedPhrase || $0 == .setZoomPhrase || $0.isHueControl }), let example = slot.example {
+                if let slot = slots.first(where: { $0 == .switchAppPhrase || $0 == .spotifyVolumePhrase || $0 == .outputVolumePhrase || $0 == .youtubeVolumePhrase || $0 == .setSpeedPhrase || $0 == .setZoomPhrase || $0.isHueControl || $0.isAppAction }), let example = slot.example {
                     Text(example).font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 16) {
@@ -2324,7 +2327,7 @@ struct CommandPhrasesView: View {
     private func repeatExample(_ slot: PhraseSlot) -> String {
         let phrase = model[keyPath: model.phraseKeyPath(for: slot)].trimmingCharacters(in: .whitespacesAndNewlines)
         let main = phrase.isEmpty ? slot.defaultText : phrase
-        if slot == .switchAppPhrase { return main + " Chrome" }
+        if slot == .switchAppPhrase || slot.isAppAction { return main + " Chrome" }
         if slot == .spotifyVolumePhrase || slot == .outputVolumePhrase || slot == .youtubeVolumePhrase { return main + " forty percent" }
         if slot == .setSpeedPhrase { return main + " Ultrafast" }
         if slot == .lightBrightnessPhrase { return main + " plus ten" }

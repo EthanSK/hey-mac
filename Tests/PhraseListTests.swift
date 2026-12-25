@@ -24,7 +24,7 @@ private final class RecordingPhraseDefaults: UserDefaults {
         PhraseList.seedDefaults(in: savedDefaults)
         var seeded = PhraseList.decode(savedDefaults.object(forKey: PhraseList.defaultsKey))
         check(seeded[.wakePhrase] == ["Hey Chat", "Start chat"] && seeded[.sleepPhrase] == ["Goodbye Chat", "End chat"], "New default wake and End rows are editable saved rows")
-        check(seeded[.switchAppPhrase] == ["Jump to", "Switch up", "Switch to", "Switch"] && seeded[.openAppPhrase] == ["Launch app", "Show app", "Show me", "Show", "Open"], "Both app families' saved custom rows survive; Show app follows them")
+        check(seeded[.switchAppPhrase] == ["Jump to", "Switch up", "Switch to", "Switch"] && seeded[.openAppPhrase] == ["Launch app", "Show app", "Show me", "Show", "Open", "Tap"], "Both app families' saved custom rows survive; Show app follows them")
         for (slot, text) in [(PhraseSlot.wakePhrase, "Hey Chat"), (.sleepPhrase, "Goodbye Chat"), (.wakePhrase, "Start chat"), (.sleepPhrase, "End chat")] {
             let patterns = ([slot.defaultText] + (seeded[slot] ?? [])).map { PhrasePattern(slot: slot, text: $0, similar: false, dictionaries: .init()) }
             var detector = StandaloneWake()
@@ -148,7 +148,7 @@ private final class RecordingPhraseDefaults: UserDefaults {
             check(saved.dictionary(forKey:"phraseDictionaries") as? [String:[String]] == ["agentFlowPhrase":["Record dictation"],"unrelated":["Agent Flow"]], "Keep unrelated spellings")
         }
         let groups = PhraseSlot.settingsGroups(PhraseSlot.desktopSlots)
-        check(groups == [[.lightBrightnessPhrase], [.lightColourPhrase], [.outputVolumePhrase], [.switchAppPhrase, .openAppPhrase], [.switchInputPhrase], [.zoomInPhrase], [.zoomOutPhrase], [.setZoomPhrase], [.showVoicePhrase], [.backPhrase], [.forwardPhrase], [.setSpeedPhrase], [.showTranscriptionPhrase], [.codexWidthHalfPhrase, .codexWidePhrase], [.showChatPhrase], [.agentFlowPhrase], [.stopAgentFlowPhrase], [.sendAgentFlowPhrase], [.leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase]], "App switching, legacy width and window sizing each keep one panel")
+        check(groups == [[.lightBrightnessPhrase], [.lightColourPhrase], [.outputVolumePhrase], [.switchAppPhrase, .openAppPhrase], [.switchInputPhrase], [.zoomInPhrase], [.zoomOutPhrase], [.setZoomPhrase], [.showVoicePhrase], [.backPhrase], [.forwardPhrase], [.setSpeedPhrase], [.showTranscriptionPhrase], [.codexWidthHalfPhrase, .codexWidePhrase], [.showChatPhrase], [.agentFlowPhrase], [.stopAgentFlowPhrase], [.sendAgentFlowPhrase], [.leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase], [.quitAppPhrase], [.minimiseAppPhrase], [.fullScreenAppPhrase]], "App switching, legacy width and window sizing each keep one panel")
         let settingsGroups = PhraseSlot.settingsGroups(PhraseSlot.allCases)
         check(Set(settingsGroups.flatMap { $0 }) == Set(PhraseSlot.allCases)
               && settingsGroups.flatMap { $0 }.count == PhraseSlot.allCases.count,

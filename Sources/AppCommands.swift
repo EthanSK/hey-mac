@@ -434,7 +434,7 @@ struct AppCommandDetector {
         }
         for (pattern, kind) in classified {
             let words = PhraseMatcher.words(pattern.text)
-            let strict = kind == .openApp && (words == ["open"] || words == ["show"] || words == ["show", "me"])
+            let strict = kind == .openApp && (words == ["open"] || words == ["tap"] || words == ["show"] || words == ["show", "me"])
             for match in pattern.matches(in: context, timings: wordTimings) { found.append((match.start, match.end, kind, strict)) }
         }
         let full = found
@@ -801,6 +801,74 @@ enum AppResolver {
     }
 }
 
+// Ethan's “ways to quit, minimise or full screen apps, similar to opening”. Each is its own
+// action with its own phrases, sound and switch. “Full screen” is the Mac's own full screen.
+enum AppControlAction: String, CaseIterable, Sendable {
+    case quit, minimise, fullScreen
+    var slot: PhraseSlot {
+        switch self {
+        case .quit: return .quitAppPhrase
+        case .minimise: return .minimiseAppPhrase
+        case .fullScreen: return .fullScreenAppPhrase
+        }
+    }
+}
+
+// “Quit Safari”: the action, then a running app's exact name or saved spelling. A close guess, an
+// unclear name or an app that isn't open matches nothing, so ordinary speech never acts.
+struct NamedAppAction: Equatable {
+    let app: AppCandidate
+    let name: String
+    let nameStart: Int
+    let action: AppControlAction
+    let range: Range<Int>
+    let pattern: PhrasePattern
+
+    // “Quit app” also listens for “Quit”, as “Open app” does for “Open”.
+    static func prefixes(_ action: AppControlAction, phrases: [PhrasePattern]) -> [(AppControlAction, PhrasePattern)] {
+        (phrases + phrases.compactMap(AppCommandDetector.barePrefix)).map { (action, $0) }
+    }
+
+    // Running apps are read only when an action word is present. `reserved` keeps words that
+    // another command already owns, such as a saved “Quit Safari” command.
+    static func matches(words: [String], prefixes: [(AppControlAction, PhrasePattern)], spellings: AppNameSpellings,
+                        running: () -> [AppCandidate], reserved: (Range<Int>) -> Bool = { _ in false }) -> [Self] {
+        guard words.count >= 2 else { return [] }
+        var apps: [AppCandidate]?
+        var found: [Range<Int>: Self] = [:]
+        var conflicts = Set<Range<Int>>()
+        for (action, prefix) in prefixes {
+            for (start, end) in prefix.matches(in: words, forReservation: true) where end < words.count {
+                if apps == nil { apps = running() }
+                // Try “The Unarchiver” before leaving out an ordinary “the”.
+                names: for nameStart in words[end] == "the" ? [end, end + 1] : [end] {
+                    let limit = min(words.count, nameStart + AppCommandDetector.maximumNameWords)
+                    for upper in stride(from: limit, to: nameStart, by: -1) {
+                        let name = words[nameStart..<upper].joined(separator: " ")
+                        let resolution = AppResolver.resolve(name, among: apps ?? [], allowFuzzy: false, spellings: spellings)
+                        if case .none = resolution { continue }
+                        // A longer unclear name never falls back to a shorter app.
+                        guard case .match(let app, _) = resolution, app.pid != nil else { break names }
+                        let range = start..<upper
+                        guard !reserved(range) else { break names }
+                        // “Quit app store” could be Store or App Store when both are open.
+                        if let other = found[range], other.action != action || other.app != app { conflicts.insert(range) }
+                        found[range] = Self(app: app, name: name, nameStart: nameStart, action: action, range: range,
+                            pattern: PhrasePattern(text: words[range].joined(separator: " "), similar: false, slot: action.slot))
+                        break names
+                    }
+                }
+            }
+        }
+        return found.keys.sorted { $0.lowerBound < $1.lowerBound }.compactMap { range in
+            guard !conflicts.contains(range),
+                  !found.keys.contains(where: { $0.lowerBound == range.lowerBound && $0.upperBound > range.upperBound })
+            else { return nil }
+            return found[range]
+        }
+    }
+}
+
 enum AppCommandDecision: Equatable {
     case activate(AppCandidate)
     case open(AppCandidate)
@@ -855,7 +923,7 @@ enum AppCommandPlanner {
         return open + installed.filter { !runningIDs.contains($0.id) }
     }
     private static func target(_ app: AppCandidate) -> AppCommandDecision { app.pid == nil ? .open(app) : .activate(app) }
-    private static func ambiguity(_ name: String, _ names: [String]) -> String {
+    static func ambiguity(_ name: String, _ names: [String]) -> String {
         "“\(name)” matches \(names.joined(separator: " and ")). Say the full app name."
     }
 }

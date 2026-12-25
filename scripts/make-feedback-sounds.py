@@ -176,3 +176,10 @@ write("AgentFlowStopped", hits(0.27, (0.0, 0.12), (659.25, 440.0), WOOD, 23, 0.1
 # “Send Agent Flow” has its own short pickup and high final tap. The cue
 # signals the recording request. It cannot imply that the message was sent.
 write("AgentFlowSend", hits(0.31, (0.0, 0.055, 0.19), (587.33, 493.88, 987.77), WOOD, 24, 0.085))
+
+# App actions beside Open: Quit steps down and stops low, Minimise drops quickly towards the Dock,
+# and Full screen opens upwards. Appended last so every older cue keeps its bytes. — Claude Opus 5.6
+write("QuitApp", hits(0.32, (0.0, 0.1, 0.2), (739.99, 554.37, 277.18), SPRING, 26, 0.1))
+write("MinimiseApp", voice(0.24, lambda t: 880.0 / 3 ** min(1, t / 0.14), SPRING, lambda t: math.exp(-t * 11)))
+write("FullScreenApp", voice(0.36, lambda t: 329.63 * 3 ** min(1, t / 0.2), SPRING,
+                             lambda t: math.exp(-max(0.0, t - 0.2) * 12)))

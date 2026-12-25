@@ -284,6 +284,8 @@ final class AgentControlIntegrationTests: XCTestCase {
         XCTAssertEqual(reloaded.commandTiming.mode(for: key), .literal)
         XCTAssertEqual(reloaded.commandTiming.effectiveMode(for: PhraseSlot.pauseVideoPhrase.rawValue, enabled: false), .both)
         XCTAssertEqual(reloaded.commandTiming.effectiveMode(for: PhraseSlot.backPhrase.rawValue, enabled: false), .literal)
+        XCTAssertEqual(reloaded.commandTiming.effectiveMode(for: PhraseSlot.quitAppPhrase.rawValue, enabled: false), .both,
+                       "Turning sentence timing off doesn't let Quit run inside a sentence")
         await model.notificationReplies.shutdown()
         await reloaded.notificationReplies.shutdown()
     }

@@ -60,7 +60,9 @@ struct CommandPulse: Equatable {
         case .outputVolumePhrase: hue = .lavender
         case .youtubeVolumePhrase: hue = .rose
         case .switchInputPhrase: hue = .orchid
-        case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .switchAppPhrase, .openAppPhrase: hue = .violet
+        case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .switchAppPhrase, .openAppPhrase,
+             .minimiseAppPhrase, .fullScreenAppPhrase: hue = .violet
+        case .quitAppPhrase: hue = .coral
         case .zoomInPhrase: hue = .cyan
         case .zoomOutPhrase: hue = .amber
         case .setZoomPhrase: hue = .orchid

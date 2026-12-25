@@ -122,7 +122,7 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
         await finished.value
         check(result.returnedBeforeRelease, "A blocked native cue does not block the command caller")
         typealias Cue = FeedbackSounds.Cue
-        let commandCues: Set<Cue> = [.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow]
+        let commandCues: Set<Cue> = [.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .quitApp, .minimiseApp, .fullScreenApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow]
 
         // Each phrase slot owns a distinct sound, including the two ways to silence speakers.
         let slotCues = Set(PhraseSlot.allCases.map(\.cue))
@@ -162,6 +162,7 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
               "Sound previews name the combined commands")
         check(VideoCommand.allCases.map(\.slot.cue) == [.videoPaused, .videoPlayed, .rewindFive, .rewindTen, .rewind], "Video commands")
         check([AppCommandKind.switchApp, .openApp].map(\.slot.cue) == [.switchApp, .openApp], "App commands")
+        check(AppControlAction.allCases.map(\.slot.cue) == [.quitApp, .minimiseApp, .fullScreenApp], "Quit, Minimise and Full screen each have their own sound")
         check(ZoomDirection.allCases.map(\.slot.cue) == [.zoomIn, .zoomOut], "Zoom commands")
         // OI-178/OI-186: absolute Set zoom has its own cue, distinct from both steps. — Claude Opus 5.5
         check(PhraseSlot.setZoomPhrase.cue == .setZoom && Cue.setZoom.rawValue == "SetZoom", "Set zoom command")

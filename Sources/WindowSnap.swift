@@ -33,7 +33,23 @@ struct NamedWindowSnap {
     let app: AppCandidate
     let name: String
     let placement: WindowPlacement
+    let range: Range<Int>
     let pattern: PhrasePattern
+
+    // “Safari full screen” sizes a window and “Full screen Safari” is the Mac's full screen, so
+    // “Codex full screen Safari” could mean either. The established app-name-first request keeps
+    // its words. A real pause just before the action starts a new request instead: “Open Safari.
+    // Full screen Safari.”
+    static func separating(_ snaps: [Self], from actions: [NamedAppAction],
+                           breaks: Set<Int>) -> (snaps: [Self], actions: [NamedAppAction]) {
+        let restarts = actions.filter { action in
+            breaks.contains(action.range.lowerBound)
+                && !breaks.contains { action.range.lowerBound < $0 && $0 < action.range.upperBound }
+                && snaps.allSatisfy { !$0.range.overlaps(action.range) || $0.range.lowerBound < action.range.lowerBound }
+        }
+        let kept = snaps.filter { snap in !restarts.contains { $0.range.overlaps(snap.range) } }
+        return (kept, actions.filter { action in !kept.contains { $0.range.overlaps(action.range) } })
+    }
 
     // The existing custom width command still owns every width spelling.
     // Ethan added "Codex right half" as a shortcut to that older command.
@@ -66,7 +82,7 @@ struct NamedWindowSnap {
                     let range = lower..<end, text = words[range].joined(separator: " ")
                     if let saved = custom?.command(for: text), !replacesWidthAlias(text, command: saved) { break }
                     if let other = found[range], other.placement != placement { conflicts.insert(range) }
-                    found[range] = Self(app: app, name: name, placement: placement,
+                    found[range] = Self(app: app, name: name, placement: placement, range: range,
                         pattern: PhrasePattern(text: text, similar: false, slot: placement.slot))
                     break
                 }

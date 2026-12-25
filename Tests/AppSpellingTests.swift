@@ -197,7 +197,7 @@ import Foundation
         check(AppNameSpellings.load(from: done).spellings(for: codex.id) == ["Codex"], "An applied upgrade never runs again")
 
         // App prefixes. Ethan's saved rows and markers, from the current preferences and both rollbacks.
-        let showRows = ["Show app", "Show me", "Show", "Open"]
+        let showRows = ["Show app", "Show me", "Show", "Open", "Tap"]
         let phrases = fresh()
         phrases.set(["mutePhrase": ["Mute mic"], "silentPhrase": ["Mute speakers"], "sleepPhrase": ["Goodbye Chat"],
                      "switchAppPhrase": ["Switch up", "Switch to", "Switch"], "wakePhrase": ["Hey Chat", "Hello Shat"]],
@@ -209,7 +209,7 @@ import Foundation
         PhraseList.seedDefaults(in: phrases)
         var rows = PhraseList.decode(phrases.object(forKey: PhraseList.defaultsKey))
         check(rows[.openAppPhrase] == showRows && phrases.bool(forKey: PhraseList.editableShortFormsKey),
-              "Show app, Show me, Show and Open are listed once as editable rows")
+              "Show app, Show me, Show, Open and Tap are listed once as editable rows")
         let unchangedRows: [(PhraseSlot, [String])] = [(.switchAppPhrase, ["Switch up", "Switch to", "Switch"]), (.wakePhrase, ["Hey Chat", "Hello Shat"]),
                                                        (.sleepPhrase, ["Goodbye Chat"]), (.silentPhrase, ["Mute speakers"])]
         for (slot, saved) in unchangedRows {
@@ -251,7 +251,7 @@ import Foundation
         PhraseList.seedDefaults(in: owned)
         let ownedRows = PhraseList.decode(owned.object(forKey: PhraseList.defaultsKey))
         check(ownedRows[.zoomInPhrase] == ["Show"], "Another command keeps its own phrase")
-        check(ownedRows[.openAppPhrase] == ["Show app", "Show me", "Open"], "A phrase another command uses is never taken over")
+        check(ownedRows[.openAppPhrase] == ["Show app", "Show me", "Open", "Tap"], "A phrase another command uses is never taken over")
 
         let speakerConflict = fresh()
         let customSpeaker = PhrasePattern(text: "Open kitchen", similar: false)
@@ -267,6 +267,24 @@ import Foundation
             check(detector.poll(switchPrefixes: [], openPrefixes: prefixes, reserved: [customSpeaker]).map(\.name) == expected,
                   "Open stays available outside the custom speaker command: " + text)
         }
+
+        let tap = fresh()
+        tap.set(true, forKey: "appShowPrefixDefaults20261121")
+        tap.set(["openAppPhrase": ["Open", "Launch"]], forKey: PhraseList.defaultsKey)
+        func tapRows() -> [String] {
+            PhraseList.decode(tap.object(forKey: PhraseList.defaultsKey))[.openAppPhrase] ?? []
+        }
+        PhraseList.seedDefaults(in: tap, customPhrases: nil)
+        check(tapRows() == ["Open", "Launch"], "Wait for existing custom command ownership")
+        PhraseList.seedDefaults(in: tap, customPhrases: [])
+        check(tapRows() == ["Open", "Launch", "Tap"], "An upgrade adds Tap without restoring removed Show rows")
+        tap.set(["openAppPhrase": ["Open"]], forKey: PhraseList.defaultsKey)
+        PhraseList.seedDefaults(in: tap)
+        check(tapRows() == ["Open"], "Removing Tap survives a restart")
+        let protectedTap = fresh()
+        PhraseList.seedDefaults(in: protectedTap, customPhrases: ["Tap"])
+        check(PhraseList.decode(protectedTap.object(forKey: PhraseList.defaultsKey))[.openAppPhrase]?.contains("Tap") != true,
+              "A custom Tap wins over the default shortcut")
 
         // Detection with his prefixes after the upgrade.
         func patterns(_ slot: PhraseSlot, _ texts: [String]) -> [PhrasePattern] {
@@ -295,6 +313,7 @@ import Foundation
         let requests: [(String, String, AppCommandDecision)] = [
             ("Show me Codex", "openApp codex bare=true alternate=-", .activate(codex)),
             ("Show Codex", "openApp codex bare=true alternate=-", .activate(codex)),
+            ("Tap Codex", "openApp codex bare=true alternate=-", .activate(codex)),
             ("Show app Codex", "openApp codex bare=false alternate=app codex", .activate(codex)),
             ("Open app Codex", "openApp codex bare=false alternate=app codex", .activate(codex)),
             ("Switch app Kodaks?", "switchApp kodaks bare=false alternate=-", .activate(codex)),
@@ -317,8 +336,8 @@ import Foundation
         check(heard("Show Codex", openRows: patterns(.openAppPhrase, ["Open app", "Show app", "Show me", "Open"])).commands.isEmpty
               && heard("Show me Codex", openRows: patterns(.openAppPhrase, ["Open app", "Show app", "Show me", "Open"])).commands.count == 1,
               "Deleting Show removes only Show Codex")
-        check(heard("Open Codex", openRows: patterns(.openAppPhrase, ["Open app"] + showRows.dropLast())).commands.isEmpty
-              && heard("Open app Codex", openRows: patterns(.openAppPhrase, ["Open app"] + showRows.dropLast())).commands.count == 1,
+        check(heard("Open Codex", openRows: patterns(.openAppPhrase, ["Open app"] + showRows.filter { $0 != "Open" })).commands.isEmpty
+              && heard("Open app Codex", openRows: patterns(.openAppPhrase, ["Open app"] + showRows.filter { $0 != "Open" })).commands.count == 1,
               "Deleting Open removes only the Open short form")
         check(heard("Open Codex", openRows: patterns(.openAppPhrase, ["Open app"]), editable: false).commands.map(summary)
               == ["openApp codex bare=true alternate=-"], "Before the upgrade, Open app keeps its implicit short form")
@@ -409,6 +428,95 @@ import Foundation
             check(true, "The original Codex built-ins alone could not resolve codecs")
         } else { check(false, "The original Codex built-ins must not resolve codecs") }
         check(plan(codecs, spellings: AppNameSpellings()) == .activate(codex), "New built-ins resolve codecs without a saved list")
+
+        // Quit, Minimise and Full screen (Ethan: “ways to quit, minimise or full screen apps,
+        // similar to opening”). Matching only: no app closes and no window changes.
+        let actionRows = PhraseConfiguration(rows: Dictionary(uniqueKeysWithValues: PhraseSlot.allCases.map {
+            ($0, [$0.savedValue(in: newInstall)] + (newRows[$0] ?? []))
+        }))
+        check(AppControlAction.allCases.map { actionRows.phrases(for: $0.slot) }
+              == [["Quit app"], ["Minimise app", "Minimize app"], ["Full screen app"]], "A new install lists each action once, with both spellings of Minimise")
+        let actionSpellings = PhraseDictionaries(savedByTrigger: [:], active: actionRows)
+        let actionPrefixes = AppControlAction.allCases.flatMap { action in
+            NamedAppAction.prefixes(action, phrases: actionRows.phrases(for: action.slot).map {
+                PhrasePattern(slot: action.slot, text: $0, similar: true, dictionaries: actionSpellings)
+            })
+        }
+        func open(_ id: String, _ names: [String], _ pid: Int32) -> AppCandidate { AppCandidate(id: id, names: names, pid: pid) }
+        let safari = open("com.apple.Safari", ["Safari"], 103), appStore = open("com.apple.AppStore", ["App Store"], 104)
+        let editor = open("fixture.editor", ["Fixture Editor"], 105), fixture = open("fixture.short", ["Fixture"], 106)
+        let unarchiver = open("fixture.unarchiver", ["The Unarchiver"], 107), openLive = open(live.id, live.names, 108)
+        let openApps = [codex, chrome, safari, appStore, editor, fixture, unarchiver, openLive]
+        func actions(_ text: String, apps: [AppCandidate]? = nil, spellings: AppNameSpellings = .init(),
+                     reserved: (Range<Int>) -> Bool = { _ in false }) -> [String] {
+            NamedAppAction.matches(words: PhraseMatcher.words(text), prefixes: actionPrefixes, spellings: spellings,
+                                   running: { apps ?? openApps }, reserved: reserved).map {
+                "\($0.action.rawValue) \($0.app.id) \($0.range.lowerBound)-\($0.range.upperBound)"
+            }
+        }
+        let actionRequests: [(String, String)] = [
+            ("Quit app Safari", "quit com.apple.Safari 0-3"), ("Quit Safari", "quit com.apple.Safari 0-2"),
+            ("Quit the app Safari", "quit com.apple.Safari 0-4"), ("Quit the Safari", "quit com.apple.Safari 0-3"),
+            ("Minimise app Safari", "minimise com.apple.Safari 0-3"), ("Minimise Safari", "minimise com.apple.Safari 0-2"),
+            ("Minimize app Safari", "minimise com.apple.Safari 0-3"), ("Minimize Safari", "minimise com.apple.Safari 0-2"),
+            ("Full screen app Safari", "fullScreen com.apple.Safari 0-4"), ("Full screen Safari", "fullScreen com.apple.Safari 0-3"),
+            ("Fullscreen app Safari", "fullScreen com.apple.Safari 0-3"), ("Fullscreen Safari", "fullScreen com.apple.Safari 0-2"),
+            ("Quit the Unarchiver", "quit fixture.unarchiver 0-3"), ("Quit app store", "quit com.apple.AppStore 0-3"),
+            ("Quit Kodaks", "quit com.openai.codex 0-2"), ("Quit Chrome", "quit com.google.Chrome 0-2"),
+            ("Quit Ableton", "quit com.ableton.live 0-2"),
+            ("Quit Fixture", "quit fixture.short 0-2"), ("Quit Fixture Editor", "quit fixture.editor 0-3")
+        ]
+        for (text, expected) in actionRequests { check(actions(text) == [expected], "One exact running app: \(text)") }
+        check(actions("Quit Safari minimise Codex") == ["quit com.apple.Safari 0-2", "minimise com.openai.codex 2-4"], "Two requests keep their own app and order")
+        // Open can accept a near miss or start a closed app. These actions never guess.
+        for text in ["Quit", "Quit app", "Minimise", "Full screen", "Quit Safar", "Quick Safari", "Quit Notes", "Quit everything",
+                     "Quit Live", "Full Safari", "Safari quit", "Safari full", "Safari fullscreen", "Safari full screen"] {
+            check(actions(text).isEmpty, "No clear running app after the action: \(text)")
+        }
+        let twoNotes = [open("fixture.notes.one", ["Notes"], 120), open("fixture.notes.two", ["Notes"], 121)]
+        check(actions("Quit Notes", apps: twoNotes).isEmpty, "Two open apps with one name are never guessed")
+        check(actions("Quit Fixture Notes", apps: [fixture, open("fixture.a", ["Fixture Notes"], 122), open("fixture.b", ["Fixture Notes"], 123)]).isEmpty,
+              "An unclear longer name never falls back to a shorter app")
+        let store = open("fixture.store", ["Store"], 124)
+        check(actions("Quit app store", apps: [store, appStore]).isEmpty && actions("Quit app store", apps: [store]) == ["quit fixture.store 0-3"],
+              "Store and App Store can't be told apart when both are open")
+        check(actions("Quit writing room", spellings: .init(overrides: [editor.id: ["Writing room"]])) == ["quit fixture.editor 0-3"]
+              && actions("Quit Safari", spellings: .init(exclusionOverrides: [safari.id: ["Safari"]])).isEmpty,
+              "App spellings and excluded names are the same ones Open uses")
+        var reservedRanges: [Range<Int>] = []
+        check(actions("Quit Safari", reserved: { reservedRanges.append($0); return true }).isEmpty && reservedRanges == [0..<2],
+              "Words another command owns are left to it")
+        var appReads = 0
+        _ = NamedAppAction.matches(words: PhraseMatcher.words("That was quite a long minimal day"), prefixes: actionPrefixes,
+                                   spellings: .init(), running: { appReads += 1; return openApps })
+        check(appReads == 0, "Ordinary speech never asks which apps are open")
+
+        // The extra pauses survive the app-wide switch. Only a choice for that command removes them.
+        for action in AppControlAction.allCases {
+            let key = action.slot.rawValue
+            var timing = CommandTimingSettings()
+            check([true, false].allSatisfy { timing.effectiveMode(for: key, enabled: $0) == .both }, "Needs a pause on both sides by default: \(key)")
+            check(timing.set(.literal, for: key) && timing.effectiveMode(for: key, enabled: true) == .literal, "Your own choice still wins: \(key)")
+        }
+        check(CommandTimingSettings().effectiveMode(for: PhraseSlot.switchAppPhrase.rawValue, enabled: false) == .literal, "Open and Switch still follow the app setting")
+
+        // One-time spelling row. Existing choices stay.
+        func minimiseRows(_ saved: UserDefaults) -> [String] {
+            PhraseList.decode(saved.object(forKey: PhraseList.defaultsKey))[.minimiseAppPhrase] ?? []
+        }
+        let minimise = fresh()
+        PhraseList.seedDefaults(in: minimise, customPhrases: nil)
+        check(minimiseRows(minimise).isEmpty, "Wait until saved custom commands are known")
+        PhraseList.seedDefaults(in: minimise)
+        check(minimiseRows(minimise) == ["Minimize app"], "Minimize app is an editable row")
+        minimise.set([String: [String]](), forKey: PhraseList.defaultsKey)
+        PhraseList.seedDefaults(in: minimise)
+        check(minimiseRows(minimise).isEmpty, "Removing Minimize app survives a restart")
+        let ownedMinimise = fresh(), editedMinimise = fresh()
+        PhraseList.seedDefaults(in: ownedMinimise, customPhrases: ["Minimize app"])
+        editedMinimise.set("Tuck away", forKey: PhraseSlot.minimiseAppPhrase.rawValue)
+        PhraseList.seedDefaults(in: editedMinimise)
+        check(minimiseRows(ownedMinimise).isEmpty && minimiseRows(editedMinimise).isEmpty, "A saved command or edited phrase gains no extra row")
 
         print("Passed \(checks) app spelling checks")
     }

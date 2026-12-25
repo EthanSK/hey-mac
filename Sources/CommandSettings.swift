@@ -60,7 +60,9 @@ struct CommandTimingPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Picker(selection: $mode) {
-                Text("Use app setting (\(inheritedLabel))").tag(CommandTimingSettings.Mode.inherited)
+                // Quit, Minimise and Full screen app don't follow the app switch.
+                Text(CommandTimingSettings.alwaysPaused.contains(commandKey) ? "Default (\(inheritedLabel))" : "Use app setting (\(inheritedLabel))")
+                    .tag(CommandTimingSettings.Mode.inherited)
                 Text("After only").tag(CommandTimingSettings.Mode.timed)
                 Text("Before and after").tag(CommandTimingSettings.Mode.both)
                 Text("Off").tag(CommandTimingSettings.Mode.literal)

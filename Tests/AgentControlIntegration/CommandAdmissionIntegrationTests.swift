@@ -1168,6 +1168,68 @@ import XCTest
         _ = await model.commandFixtureTeardown()
     }
 
+    // The app precedes a window snap, but follows the native macOS action.
+    // Run through the shared recogniser with every real effect intercepted.
+    func testVerbFirstActionsDoNotTakeAnEmbeddedCommandOrResizeAnotherApp() async throws {
+        let effects = Effects(), model = try model(effects, timing: true)
+        var runs: [(String, String)] = []
+        XCTAssertTrue(model.recordCommandFixtureDispatch { key, target, _ in runs.append((key, target)) })
+        var env = DesktopCommands.Environment()
+        env.session = { .interactive }
+        env.running = { [
+            AppCandidate(id: "fixture.editor", names: ["Fixture Editor"], pid: 49),
+            AppCandidate(id: "fixture.short", names: ["Fixture"], pid: 50),
+            AppCandidate(id: "fixture.voice", names: ["Voice"], pid: 51),
+            AppCandidate(id: "fixture.chat", names: ["Live Transcription"], pid: 52)
+        ] }
+        env.installed = { [] }
+        env.open = { _ in XCTFail("No launch"); return false }
+        env.activate = { _ in XCTFail("No activation"); return false }
+        model.desktopCommands = DesktopCommands(environment: env)
+        func check(_ phrase: String, _ expected: String?, app: String? = nil, partial: String? = nil) {
+            runs.removeAll()
+            let now = Diagnostics.now
+            func frame(_ text: String, reset: Bool, final: Bool) -> Double {
+                let spans: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(text).enumerated().map { index, word in
+                    let start = 1 + 0.13 * Double(index)
+                    return (word, start, start + 0.10)
+                }
+                let end = spans.last!.end
+                XCTAssertTrue(model.commandFixtureFrame(text, reset: reset, timings: spans, finalized: final,
+                    capturedAt: now, inputAudioTime: end, liveDeadline: now + 5))
+                return end
+            }
+            if let partial {
+                _ = frame(partial, reset: true, final: false)
+                XCTAssertTrue(runs.isEmpty, "Do not act on just the start of \(phrase)")
+            }
+            let end = frame(phrase, reset: partial == nil, final: true)
+            _ = frame(phrase + ".", reset: false, final: true)
+            model.commandFixtureQuiet(seconds: 1, capturedAt: now, inputTime: end + 1, deadline: now + 5)
+            XCTAssertEqual(runs.map(\.0), expected.map { [$0] } ?? [], phrase)
+            if let app { XCTAssertEqual(runs.first?.1, app, phrase) }
+        }
+        for (verb, action) in [("Quit", "quitAppPhrase"), ("Minimize", "minimiseAppPhrase"), ("Minimise", "minimiseAppPhrase"),
+                               ("Full screen", "fullScreenAppPhrase"), ("Fullscreen", "fullScreenAppPhrase")] {
+            check(verb, nil)
+            check("they said " + verb + " Fixture Editor", nil)
+            check(verb + " Fixture Editor please wait", nil, partial: verb + " Fixture")
+            check(verb + " Fixture Editor", action, app: "fixture.editor", partial: verb + " Fixture")
+            check(verb + " app Fixture Editor", action, app: "fixture.editor")
+            check("Don't " + verb + " Fixture Editor", nil)
+            check(verb + " Fixture Editor zero times", nil)
+        }
+        for verb in ["Open", "Show", "Show app", "Show me", "Tap"] {
+            check(verb + " Fixture Editor", "app", app: "fixtureeditor")
+        }
+        check("Show Voice", "showVoicePhrase")
+        check("Show live transcription", "showTranscriptionPhrase")
+        for suffix in ["full", "fullscreen", "full screen"] {
+            check("Fixture Editor " + suffix, "fullWindowPhrase", app: "fixture.editor")
+        }
+        _ = await model.commandFixtureTeardown()
+    }
+
     // Real timing, app and Voice owners. Nothing here opens or moves a window,
     // touches playback or sends a shortcut to a call.
     func testNamedSnapsAndSensitiveCommandsOnRealFrames() async throws {
@@ -1303,6 +1365,31 @@ import XCTest
             }
             _ = await model.commandFixtureTeardown()
         }
+    }
+
+    // “First full screen” sizes a window. “Full screen First” is the Mac's own full screen. When
+    // the same words could be either, exactly one of them may run.
+    func testWindowSizeAndMacFullScreenNeverShareWords() {
+        let apps = [AppCandidate(id: "fixture.first", names: ["First"], pid: 100),
+                    AppCandidate(id: "fixture.second", names: ["Second"], pid: 101)]
+        let size = PhrasePattern(text: "Full screen", similar: false, slot: .fullWindowPhrase)
+        let verbs = NamedAppAction.prefixes(.fullScreen, phrases: [PhrasePattern(text: "Full screen app", similar: false, slot: .fullScreenAppPhrase)])
+        func check(_ text: String, breaks: Set<Int> = [], size sized: [String] = [], full: [String] = []) {
+            let words = PhraseMatcher.words(text)
+            let snaps = NamedWindowSnap.matches(words: words, suffixes: [(.full, size)], spellings: .init(), running: { apps }, custom: nil)
+            let actions = NamedAppAction.matches(words: words, prefixes: verbs, spellings: .init(), running: { apps })
+            let result = NamedWindowSnap.separating(snaps, from: actions, breaks: breaks)
+            XCTAssertEqual(result.snaps.map(\.app.id), sized, "\(text), pauses \(breaks)")
+            XCTAssertEqual(result.actions.map(\.app.id), full, "\(text), pauses \(breaks)")
+        }
+        check("First full screen", size: ["fixture.first"])
+        check("Full screen First", full: ["fixture.first"])
+        check("First full screen Second", size: ["fixture.first"])
+        check("First full screen Second", breaks: [1], full: ["fixture.second"])
+        check("First full screen Second", breaks: [1, 3], size: ["fixture.first"])
+        check("First full screen Second", breaks: [3], size: ["fixture.first"])
+        check("Full screen First full screen", size: ["fixture.first"])
+        check("Full screen First full screen Second", breaks: [3], full: ["fixture.first", "fixture.second"])
     }
 
     func testNamedWindowSnapKeepsOtherCustomCommandsAndRefusesAmbiguity() throws {

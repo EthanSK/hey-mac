@@ -564,6 +564,13 @@ import SwiftUI
             XCTAssertFalse(window.isVisible, "No Settings preview may cover a working display")
         }
         try capture(Form { DisabledCommandsSection(model: model) }.formStyle(.grouped), name: "disabled-empty", height: 180)
+        // These commands share the app catalogue and Home section. Check their actual order
+        // and the compact layout together, as well as the individual editors below.
+        let appSlots = MacCommandGroup.desktop.commands.flatMap(\.slots)
+        let names: [PhraseSlot] = [.switchAppPhrase, .openAppPhrase, .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase]
+        XCTAssertEqual(appSlots.filter(names.contains), names)
+        try capture(Form { PhraseFields(model: model, configuration: model.phraseConfiguration, slots: names) }
+            .formStyle(.grouped), name: "apps-together", width: 452, height: 456)
         try capture(MainView(model: model, zoom: InterfaceZoom(), updater: AppUpdater()), name: "home-settings-commands", width: 480, height: 1500)
         model.playVideoPhrase = "Play video"
         try capture(Form { PhraseFields(model: model, configuration: model.phraseConfiguration, slots: [.playVideoPhrase]) }.formStyle(.grouped), name: "matching-first-phrase", width: 480, height: 160)

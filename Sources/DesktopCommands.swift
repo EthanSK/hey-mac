@@ -87,6 +87,39 @@ struct MediaPlayPauseShortcut {
     }
 }
 
+// Minimise and Full screen set one state on one window, then read it back. No key press or click
+// is sent, so nothing can reach a different app. Tests supply these closures.
+struct AppWindowChange {
+    enum Outcome: String, Sendable {
+        case done, already, noWindow, unsupported, accessibility, gone, refused, unconfirmed
+    }
+    var read: () -> Bool?   // nil: this window doesn't have that state.
+    var canSet: () -> Bool
+    var stillOpen: () -> Bool
+    var set: () -> Bool
+    var keepWaiting: () async -> Bool
+
+    func perform() async -> Outcome {
+        guard let current = read() else { return .unsupported }
+        if current { return .already }
+        guard canSet() else { return .unsupported }
+        guard stillOpen() else { return .gone }
+        guard set() else { return .refused }
+        while read() != true {
+            guard await keepWaiting() else { return .unconfirmed }
+        }
+        return .done
+    }
+
+    // The window being used, then the app's main window. Several others can't be told apart.
+    static func target<Window>(focused: Window?, main: Window?, windows: [Window],
+                               isRegular: (Window) -> Bool) -> Window? {
+        if let window = [focused, main].compactMap({ $0 }).first(where: isRegular) { return window }
+        let regular = windows.filter(isRegular)
+        return regular.count == 1 ? regular[0] : nil
+    }
+}
+
 struct DesktopCommandResult: Equatable {
     let message: String?   // nil: ordinary speech, so the visible status stays unchanged.
     let diagnostic: String // Never contains spoken words or app names.
@@ -106,6 +139,9 @@ struct DesktopCommandResult: Equatable {
         var installed: () async -> [AppCandidate] = DesktopCommands.scanInstalled
         var verify: (AppCandidate) -> Bool = DesktopCommands.verifyInstalled
         var open: (AppCandidate) async -> Bool = DesktopCommands.openInstalled
+        var quit: (AppCandidate) -> Bool = DesktopCommands.quitRunning
+        var isRunning: (AppCandidate) -> Bool = DesktopCommands.isRunning
+        var changeWindow: (AppCandidate, AppControlAction) async -> AppWindowChange.Outcome = DesktopCommands.changeWindow
         var sleep: (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
         var zoom = ZoomShortcut()
         var mediaPlayPause = MediaPlayPauseShortcut()
@@ -114,6 +150,8 @@ struct DesktopCommandResult: Equatable {
     static let catalogLifetime: TimeInterval = 120
     static let confirmationChecks = 10
     static let confirmationInterval = 0.1
+    static let quitChecks = 30 // Three seconds. An app can keep waiting for you to save.
+    static let finderID = "com.apple.finder"
     private let environment: Environment
     private var catalog: (apps: [AppCandidate], at: Date)?
     private var catalogTask: Task<[AppCandidate], Never>?
@@ -280,6 +318,82 @@ struct DesktopCommandResult: Equatable {
         return await carry(running.map(AppCommandDecision.activate) ?? .open(app), valid: valid, dispatched: {})
     }
 
+    // Quit, Minimise and Full screen never open an app. Compare the spoken name with every
+    // installed app again first: “Quit ChatGPT” must not quit Codex, which shares that spelling,
+    // while ChatGPT itself is only closed. `willAttempt` admits the request once, just before
+    // the only effect.
+    func control(_ request: NamedAppAction, spellings: AppNameSpellings = .init(), valid: () -> Bool = { true },
+                 willAttempt: () -> Bool = { true }) async -> DesktopCommandResult {
+        if let unavailable = unavailable() { return unavailable }
+        let installed = await installedApps()
+        if let unavailable = unavailable() { return unavailable }
+        let app = request.app, name = app.displayName
+        let apps = AppCommandPlanner.merged(running: environment.running(), installed: installed)
+        // “App” or “the” can also begin the name of an installed app. Recognition only saw
+        // running apps. Don't quit Store for “Quit App Store” when App Store itself is closed.
+        let heard = PhraseMatcher.words(request.pattern.text)
+        var start = request.nameStart - request.range.lowerBound
+        while start > 1 && start < heard.count && (heard[start - 1] == "app" || heard[start - 1] == "the") {
+            start -= 1
+            let longer = heard[start...].joined(separator: " ")
+            switch AppResolver.resolve(longer, among: apps, allowFuzzy: false, spellings: spellings) {
+            case .none: continue
+            case .match(let other, _) where other.id == app.id && other.pid == app.pid: continue
+            case .match(let other, _):
+                return .init(message: AppCommandPlanner.ambiguity(longer, [other.displayName, name]), diagnostic: "not-resolved")
+            case .ambiguous(let names):
+                return .init(message: AppCommandPlanner.ambiguity(longer, names), diagnostic: "not-resolved")
+            }
+        }
+        switch AppResolver.resolve(request.name, among: apps, allowFuzzy: false, spellings: spellings) {
+        case .match(let current, _):
+            guard current.pid != nil, current.pid == app.pid, current.id == app.id else {
+                return .init(message: "\(current.pid == nil ? current.displayName : name) isn't open.", diagnostic: "not-open")
+            }
+        case .ambiguous(let names):
+            return .init(message: AppCommandPlanner.ambiguity(request.name, names), diagnostic: "not-resolved")
+        case .none: return .init(message: "\(name) isn't open.", diagnostic: "not-open")
+        }
+        if request.action == .quit && app.id == Self.finderID {
+            return .init(message: "Finder stays open while you use your Mac.", diagnostic: "protected")
+        }
+        guard valid(), willAttempt() else { return .init(message: "The app request expired.", diagnostic: "expired") }
+        guard request.action == .quit else {
+            return Self.windowResult(await environment.changeWindow(app, request.action), action: request.action, name: name)
+        }
+        guard environment.quit(app) else {
+            return .init(message: "Couldn't ask \(name) to quit.", diagnostic: "refused")
+        }
+        return await quitStatus(app, checks: Self.quitChecks)
+    }
+
+    func quitStatus(_ app: AppCandidate, checks: Int = 0) async -> DesktopCommandResult {
+        let name = app.displayName
+        for check in 0...checks {
+            if !environment.isRunning(app) { return .init(message: "Quit \(name)", diagnostic: "confirmed") }
+            if check < checks { await environment.sleep(Self.confirmationInterval) }
+        }
+        return .init(message: "Asked \(name) to quit. It may be waiting for you to save or confirm.", diagnostic: "waiting")
+    }
+
+    static func windowResult(_ outcome: AppWindowChange.Outcome, action: AppControlAction, name: String) -> DesktopCommandResult {
+        let minimise = action == .minimise
+        switch outcome {
+        case .done: return .init(message: minimise ? "Minimised \(name)" : "\(name) is in full screen", diagnostic: "confirmed")
+        case .already: return .init(message: minimise ? "\(name) is already minimised" : "\(name) is already in full screen", diagnostic: "already")
+        case .noWindow: return .init(message: "Open a regular window in \(name) first.", diagnostic: "no-window")
+        case .unsupported:
+            return .init(message: minimise ? "This \(name) window can't be minimised." : "This \(name) window doesn't support full screen.",
+                         diagnostic: "unsupported")
+        case .accessibility: return .init(message: "Allow Accessibility for Hey Mac, then try again.", diagnostic: "accessibility")
+        case .gone: return .init(message: "\(name) isn't open.", diagnostic: "not-open")
+        case .refused: return .init(message: "\(name) didn't allow that.", diagnostic: "refused")
+        case .unconfirmed:
+            return .init(message: minimise ? "Asked \(name) to minimise, but couldn't confirm it." : "Asked \(name) for full screen, but couldn't confirm it.",
+                         diagnostic: "unconfirmed")
+        }
+    }
+
     private func carry(_ decision: AppCommandDecision, valid: () -> Bool = { true },
                        willAttempt: (AppCandidate) -> Bool = { _ in true }, attempted: () -> Void = {},
                        dispatched: () -> Void) async -> DesktopCommandResult {
@@ -359,6 +473,63 @@ struct DesktopCommandResult: Equatable {
         guard let front = NSWorkspace.shared.frontmostApplication else { return false }
         if let pid = app.pid { return front.processIdentifier == pid }
         return front.bundleIdentifier == app.id && front.bundleURL?.resolvingSymlinksInPath() == app.url?.resolvingSymlinksInPath()
+    }
+
+    // The same live process that was named, never Hey Mac itself.
+    nonisolated private static func live(_ app: AppCandidate) -> NSRunningApplication? {
+        guard let pid = app.pid, pid != ProcessInfo.processInfo.processIdentifier,
+              let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated,
+              running.activationPolicy == .regular,
+              (running.bundleIdentifier ?? "pid:\(pid)") == app.id, running.bundleURL == app.url else { return nil }
+        return running
+    }
+    nonisolated static func isRunning(_ app: AppCandidate) -> Bool { live(app) != nil }
+
+    // The ordinary Quit. An app with unsaved work can ask about it and stay open. Never forced.
+    nonisolated static func quitRunning(_ app: AppCandidate) -> Bool { live(app)?.terminate() ?? false }
+
+    // Accessibility waits for the other app, so keep it off the main thread like AppActivation.
+    nonisolated static func changeWindow(_ app: AppCandidate, _ action: AppControlAction) async -> AppWindowChange.Outcome {
+        guard let pid = app.pid, let running = live(app) else { return .gone }
+        guard !running.isHidden else { return .noWindow }
+        return await Task.detached(priority: .userInitiated) { () -> AppWindowChange.Outcome in
+            guard AXIsProcessTrusted() else { return .accessibility }
+            let target = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(target, 1)
+            func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+                var result: CFTypeRef?
+                return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+            }
+            func window(_ name: String) -> AXUIElement? {
+                guard let found = value(target, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+                return (found as! AXUIElement)
+            }
+            func isStandard(_ window: AXUIElement) -> Bool {
+                AXUIElementSetMessagingTimeout(window, 1)
+                return value(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+            }
+            func isMinimised(_ window: AXUIElement) -> Bool { value(window, kAXMinimizedAttribute) as? Bool == true }
+            let windows = value(target, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            guard let chosen = AppWindowChange.target(focused: window(kAXFocusedWindowAttribute), main: window(kAXMainWindowAttribute),
+                windows: windows, isRegular: { isStandard($0) && (action == .minimise || !isMinimised($0)) }) else {
+                let standard = action == .minimise ? windows.filter(isStandard) : []
+                return !standard.isEmpty && standard.allSatisfy(isMinimised) ? .already : .noWindow
+            }
+            let state = (action == .minimise ? kAXMinimizedAttribute : "AXFullScreen") as CFString
+            let deadline = ProcessInfo.processInfo.systemUptime + 3
+            return await AppWindowChange(read: { value(chosen, state as String) as? Bool }, canSet: {
+                var settable = DarwinBoolean(false)
+                return AXUIElementIsAttributeSettable(chosen, state, &settable) == .success && settable.boolValue
+            }, stillOpen: { DesktopCommands.isRunning(app) }, set: {
+                // A slow app can time out after accepting this. The read below decides.
+                let result = AXUIElementSetAttributeValue(chosen, state, kCFBooleanTrue)
+                return result == .success || result == .cannotComplete
+            }, keepWaiting: {
+                guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                return true
+            }).perform()
+        }.value
     }
 
     // Extraction of the native routes into AppActivation, also used by Codex navigation.

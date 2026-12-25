@@ -105,8 +105,14 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     case switchAppPhrase, openAppPhrase, switchInputPhrase, zoomInPhrase, zoomOutPhrase, setZoomPhrase, showVoicePhrase, backPhrase, forwardPhrase, setSpeedPhrase, showTranscriptionPhrase, codexWidthHalfPhrase, codexWidePhrase, showChatPhrase
     case agentFlowPhrase, stopAgentFlowPhrase, sendAgentFlowPhrase
     case leftHalfPhrase, rightHalfPhrase, topHalfPhrase, bottomHalfPhrase, fullWindowPhrase
+    // Ethan's “quit, minimise or full screen apps, similar to opening”. The action comes first,
+    // then a running app's name. “Full screen Safari” is the Mac's own full screen. “Safari full
+    // screen” keeps its earlier meaning: the full size from Agentic Mouse, in fullWindowPhrase.
+    case quitAppPhrase, minimiseAppPhrase, fullScreenAppPhrase
     var isHueControl: Bool { self == .lightBrightnessPhrase || self == .lightColourPhrase }
     var isWindowSize: Bool { self == .leftHalfPhrase || self == .rightHalfPhrase || self == .topHalfPhrase || self == .bottomHalfPhrase || self == .fullWindowPhrase }
+    var isAppAction: Bool { self == .quitAppPhrase || self == .minimiseAppPhrase || self == .fullScreenAppPhrase }
+    var supportsRepeatCount: Bool { self != .sendAgentFlowPhrase }
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -141,6 +147,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .topHalfPhrase: return "Top half phrase"
         case .bottomHalfPhrase: return "Bottom half phrase"
         case .fullWindowPhrase: return "Full window phrase"
+        case .quitAppPhrase: return "Quit app prefix"
+        case .minimiseAppPhrase: return "Minimise app prefix"
+        case .fullScreenAppPhrase: return "Full screen app prefix"
         case .zoomInPhrase: return "Zoom in phrase"
         case .zoomOutPhrase: return "Zoom out phrase"
         case .setZoomPhrase: return "Set zoom phrase"
@@ -166,6 +175,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         switch self {
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return "Say a running app’s name first, like “Safari window right” or “Safari top half”. Requires Agentic Mouse."
         case .switchAppPhrase: return "Say a phrase followed by an app name."
+        case .quitAppPhrase: return "Say a running app’s name after it, like “Quit Safari”. You can leave out “app”. Repeats check whether the app closed without asking it to quit again."
+        case .minimiseAppPhrase: return "Say a running app’s name after it, like “Minimise Safari”. You can leave out “app”."
+        case .fullScreenAppPhrase: return "Say a running app’s name after it, like “Full screen Safari”. You can leave out “app”. “Safari full screen” uses Size window instead."
         case .rewindVideoPhrase: return "A phrase with a duration uses that duration."
         case .lightBrightnessPhrase: return "Say a level from 1 to 100. \(Self.volumeChangeHelp) \(historyHelp)"
         case .lightColourPhrase: return "Say a colour like blue or warm white. Plus or minus ten moves each light a tenth of the way around the colour wheel. \(historyHelp)"
@@ -217,6 +229,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .topHalfPhrase: return "Top half"
         case .bottomHalfPhrase: return "Bottom half"
         case .fullWindowPhrase: return "Full"
+        case .quitAppPhrase: return "Quit app"
+        case .minimiseAppPhrase: return "Minimise app"
+        case .fullScreenAppPhrase: return "Full screen app"
         case .zoomInPhrase: return "Zoom in"
         case .zoomOutPhrase: return "Zoom out"
         case .setZoomPhrase: return "Set zoom"
@@ -263,7 +278,7 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     }
     var controlsMusic: Bool { [.pauseMusicPhrase, .playMusicPhrase, .spotifyVolumePhrase, .nextTrackPhrase].contains(self) }
     // Desktop phrases act on Mac apps and never reach Codex Voice either.
-    var controlsDesktop: Bool { isHueControl || isWindowSize || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
+    var controlsDesktop: Bool { isHueControl || isWindowSize || isAppAction || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
     // Ethan's later “Actually, no … above unsilence” replaces Silence-first: the pair
     // follows the microphone rows, preserving every other row's relative order. — GPT-6.1 Sol
     static let voiceSlots = allCases.filter { !$0.controlsVideo && !$0.controlsMusic && !$0.controlsDesktop }
@@ -276,7 +291,8 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         + voiceSlots.filter { $0 != .wakePhrase && $0 != .sleepPhrase }
     // The Mac group's own order: Switch input, then Switch/Open app. Home lists it after
     // Voice, video and music, directly below Switch audio (see HomeCommand.all). — Claude Opus 5.5
-    static let homeAppSlots: [PhraseSlot] = [.switchInputPhrase, .switchAppPhrase, .openAppPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase]
+    // Quit, Minimise and Full screen app follow Switch app, before Size window.
+    static let homeAppSlots: [PhraseSlot] = [.switchInputPhrase, .switchAppPhrase, .openAppPhrase, .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase]
     // Ethan requested personal window scripts, not built-in commands. Keep stored keys
     // readable, but remove their Home rows and automatic command ownership.
     // Found by Ethan. Fixed by GPT-6.1 Sol. — GPT-6.1 Sol
@@ -401,6 +417,12 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
                                "Switch to": ["Switch too"]],
             .openAppPhrase: ["Open app": ["Open apps", "Open the app"], "Show app": ["Show apps", "Show the app"],
                              "Show me": ["Show mee"]],
+            // Matching joins words, so “Fullscreen app” is already “Full screen app”.
+            // “Close” and “Exit” stay out: closing a window isn't quitting, and “Exit full
+            // screen” is the opposite request.
+            .quitAppPhrase: ["Quit app": ["Quit the app"]],
+            .minimiseAppPhrase: ["Minimise app": ["Minimise the app"], "Minimize app": ["Minimize the app"]],
+            .fullScreenAppPhrase: ["Full screen app": ["Full screen the app"]],
             .zoomInPhrase: ["Zoom in": ["Zoom inn", "Zoom it in"]],
             .zoomOutPhrase: ["Zoom out": ["Zoom it out", "Zoom back out"]],
             .setSpeedPhrase: ["Set speed": ["Set speed to", "Set the speed", "Set the speed to"]],
@@ -487,6 +509,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .switchAppPhrase, .openAppPhrase: return .app
         case .switchInputPhrase: return .switchInput
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return .windowSnap
+        case .quitAppPhrase: return .quitApp
+        case .minimiseAppPhrase: return .minimiseApp
+        case .fullScreenAppPhrase: return .fullScreenApp
         case .zoomInPhrase: return .zoomIn
         case .zoomOutPhrase: return .zoomOut
         case .setZoomPhrase: return .setZoom
@@ -513,6 +538,7 @@ enum PhraseAction: String, CaseIterable {
     case agentFlow, stopAgentFlow, sendAgentFlow, windowSnap
     case setZoom // OI-178/OI-186 absolute Chrome zoom (“Set zoom 150”). — Claude Opus 5.5
     case muteChat, unmuteChat // OI-187 combined microphone and speaker commands. — Claude Opus 5.5
+    case quitApp, minimiseApp, fullScreenApp
     // Former “brackets Codex” scope stays on the microphone/speed rows. Ethan's
     // 28 November exact Voice titles already name call playback/start/end. — GPT-6.1 Sol
     var settingsTitle: String {
@@ -543,6 +569,9 @@ enum PhraseAction: String, CaseIterable {
         case .forward: return "Forward"
         case .windowSnap: return "Size window"
         case .app: return "Switch app"
+        case .quitApp: return "Quit app"
+        case .minimiseApp: return "Minimise app"
+        case .fullScreenApp: return "Full screen app"
         case .switchInput: return "Switch input"
         case .zoomIn: return "Zoom in"
         case .zoomOut: return "Zoom out"
@@ -775,9 +804,11 @@ struct PhraseRow: Identifiable, Equatable {
 enum PhraseList {
     static let defaultsKey = "phraseAliases"
     static let editableShortFormsKey = "appShortFormsAreEditable"
+    static let tapAppDefaultKey = "tapAppDefault20261225"
     static let outputVolumeShortPhraseDefaultsKey = "outputVolumeShortPhrase20261207"
     private static let speakerSpeakDefaultsKey = "speakerSpeakPhrase20261219"
     private static let windowDirectionDefaultsKey = "windowDirectionDefaults20261224"
+    private static let minimizeAppDefaultsKey = "minimizeAppDefault20261225"
     private static let hueShortDefaultsKey = "hueLightShortPhrases20261224"
     private static let speakerSilenceDefaultsKey = "speakerSilencePhrase20261222"
     static let outputVolumePrimaryDefaultsKey = "outputVolumePrimary20261208"
@@ -839,6 +870,8 @@ enum PhraseList {
             // Ethan, 20 November 2026: "Show app Codex", "Show Codex", "Show me Codex". Keep each prefix editable.
             // The short forms require an exact app name or spelling. Show voice has its own slot.
             ("appShowPrefixDefaults20261121", [(.openAppPhrase, ["Show app", "Show me", "Show", "Open"])]),
+            // “Tap Safari” means Open, like tapping the app in the Dock. Never click the pointer.
+            (tapAppDefaultKey, [(.openAppPhrase, ["Tap"])]),
             // Add once after older rows; deletion and custom primary phrases stay effective. — GPT-6.1 Sol
             ("speakerShushPhrase20261127", [(.silentPhrase, ["Shush"])]),
             ("speakerUnshushPhrase20261128", [(.unsilencePhrase, ["Unshush"])]),
@@ -873,7 +906,9 @@ enum PhraseList {
             // Seed once so removing a phrase or editing it survives a restart.
             (windowDirectionDefaultsKey, [(.leftHalfPhrase, ["Window left"]), (.rightHalfPhrase, ["Window right"]),
                                           (.topHalfPhrase, ["Window top"]), (.bottomHalfPhrase, ["Window bottom"]),
-                                          (.fullWindowPhrase, ["Window full", "Window full screen", "Window fullscreen"])])
+                                          (.fullWindowPhrase, ["Window full", "Window full screen", "Window fullscreen"])]),
+            // Both spellings are editable rows, so each works with alternate spellings off.
+            (minimizeAppDefaultsKey, [(.minimiseAppPhrase, ["Minimize app"])])
         ]
         for batch in batches where !defaults.bool(forKey: batch.key) {
             let saved = defaults.object(forKey: defaultsKey)
@@ -883,7 +918,7 @@ enum PhraseList {
                 let phrases = [slot.savedValue(in: defaults)] + (rows[slot] ?? [])
                 return phrases + phrases.flatMap { dictionaries[slot.spellingKey(for: $0)] ?? [] }
             }.map(key))
-            if [outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey].contains(batch.key) {
+            if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey].contains(batch.key) {
                 // An existing custom script keeps its exact phrase. Unknown custom-file state
                 // defers this batch until the normal loader can establish those owners.
                 guard let customPhrases else { continue }

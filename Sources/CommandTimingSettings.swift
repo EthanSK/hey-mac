@@ -25,13 +25,17 @@ struct CommandTimingSettings: Equatable {
     // heard "open code" in a video. Require the start gap even during playback.
     static let sensitive: Set<String> = [PhraseSlot.backPhrase.rawValue, PhraseSlot.zoomInPhrase.rawValue,
         PhraseSlot.switchAppPhrase.rawValue, PhraseSlot.leftHalfPhrase.rawValue]
+    // Quit, Minimise and Full screen act on another app's work. They need a pause on both
+    // sides even when the app switch is off. Choosing Off for the command itself still wins.
+    static let alwaysPaused = Set(PhraseSlot.allCases.filter(\.isAppAction).map(\.rawValue))
     // "Speak" can be part of narration. Only this wording (including
     // "Speak again") needs the extra start gap in the restore command.
     func protectsSpeak(enabled: Bool) -> Bool {
         enabled && mode(for: PhraseSlot.unsilencePhrase.rawValue) == .inherited
     }
     static func inheritedMode(for command: String, enabled: Bool) -> Mode {
-        enabled ? (sensitive.contains(command) ? .both : .timed) : .literal
+        if alwaysPaused.contains(command) { return .both }
+        return enabled ? (sensitive.contains(command) ? .both : .timed) : .literal
     }
     func effectiveMode(for command: String, enabled: Bool = Self.defaultEnabled) -> Mode {
         let choice = mode(for: command)

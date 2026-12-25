@@ -152,10 +152,10 @@ private final class Probe {
         // Existing keys/defaults stay in order; Width and Show chat append their own entries.
         check(PhraseSlot.voiceSlots.count == 9 && PhraseSlot.voiceSlots.contains(.muteChatPhrase) && PhraseSlot.voiceSlots.contains(.unmuteChatPhrase)
               && PhraseSlot.videoSlots == [.pauseVideoPhrase, .playVideoPhrase, .rewindVideoPhrase, .rewindFivePhrase, .rewindTenPhrase, .youtubeVolumePhrase], "Existing groups remain intact alongside the two combined Voice controls")
-        check(PhraseSlot.desktopSlots == [.lightBrightnessPhrase, .lightColourPhrase, .outputVolumePhrase, .switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase], "Desktop fields follow them")
-        check(PhraseSlot.desktopSlots.map(\.rawValue) == ["lightBrightnessPhrase", "lightColourPhrase", "outputVolumePhrase", "switchAppPhrase", "openAppPhrase", "switchInputPhrase", "zoomInPhrase", "zoomOutPhrase", "setZoomPhrase", "showVoicePhrase", "backPhrase", "forwardPhrase", "setSpeedPhrase", "showTranscriptionPhrase", "codexWidthHalfPhrase", "codexWidePhrase", "showChatPhrase", "agentFlowPhrase", "stopAgentFlowPhrase", "sendAgentFlowPhrase", "leftHalfPhrase", "rightHalfPhrase", "topHalfPhrase", "bottomHalfPhrase", "fullWindowPhrase"], "Canonical preference names")
+        check(PhraseSlot.desktopSlots == [.lightBrightnessPhrase, .lightColourPhrase, .outputVolumePhrase, .switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase], "Desktop fields follow them")
+        check(PhraseSlot.desktopSlots.map(\.rawValue) == ["lightBrightnessPhrase", "lightColourPhrase", "outputVolumePhrase", "switchAppPhrase", "openAppPhrase", "switchInputPhrase", "zoomInPhrase", "zoomOutPhrase", "setZoomPhrase", "showVoicePhrase", "backPhrase", "forwardPhrase", "setSpeedPhrase", "showTranscriptionPhrase", "codexWidthHalfPhrase", "codexWidePhrase", "showChatPhrase", "agentFlowPhrase", "stopAgentFlowPhrase", "sendAgentFlowPhrase", "leftHalfPhrase", "rightHalfPhrase", "topHalfPhrase", "bottomHalfPhrase", "fullWindowPhrase", "quitAppPhrase", "minimiseAppPhrase", "fullScreenAppPhrase"], "Canonical preference names")
         check(PhraseSlot.desktopSlots.map(\.defaultText) == ["Set light brightness", "Set light colour", "Volume", "Switch app", "Open app", "Switch input", "Zoom in", "Zoom out", "Set zoom",
-            "Show voice", "Go back", "Go forward", "Set speed", "Show live transcription", "Codex width half", "Codex wide", "Show chat", "Start Agent Flow", "Stop Agent Flow", "Send Agent Flow", "Left half", "Right half", "Top half", "Bottom half", "Full"], "Defaults")
+            "Show voice", "Go back", "Go forward", "Set speed", "Show live transcription", "Codex width half", "Codex wide", "Show chat", "Start Agent Flow", "Stop Agent Flow", "Send Agent Flow", "Left half", "Right half", "Top half", "Bottom half", "Full", "Quit app", "Minimise app", "Full screen app"], "Defaults")
         check(PhraseSlot.outputVolumePhrase.previousVoiceDefault == "Set volume", "The former output primary remains a supported legacy row")
         check(PhraseSlot.switchAppPhrase.example != nil && PhraseSlot.openAppPhrase.example == nil && PhraseSlot.zoomInPhrase.example == nil,
               "The combined app setting carries one example")
@@ -1475,6 +1475,154 @@ private final class Probe {
         blocked.zoom = shortcut(KeyRecorder(), session: .locked)
         _ = DesktopCommands(environment: blocked).zoom(.zoomIn) { sounds += 1 }
         check(sounds == 1, "Zoom sounds only when its keys are sent")
+
+        // Quit, Minimise and Full screen. Every effect is injected: no app closes, no window changes.
+        final class ActionProbe {
+            var quits: [Int32?] = [], windows: [String] = []
+            var admissions = 0, waits = 0
+            var accepts = true
+            var closesAfter: Int? = 0 // nil: the app stays open, as with an unsaved document.
+            var outcome = AppWindowChange.Outcome.done
+            var running: [AppCandidate] = [], installed: [AppCandidate] = []
+            func reset() { quits = []; windows = []; admissions = 0; waits = 0 }
+            var untouched: Bool { quits.isEmpty && windows.isEmpty && admissions == 0 }
+        }
+        let actions = ActionProbe()
+        actions.running = running; actions.installed = installed
+        var actionEnvironment = environment
+        actionEnvironment.session = { probe.session }
+        actionEnvironment.running = { actions.running }
+        actionEnvironment.installed = { actions.installed }
+        actionEnvironment.activate = { _ in check(false, "These actions never bring an app forward"); return false }
+        actionEnvironment.open = { _ in check(false, "These actions never open an app"); return false }
+        actionEnvironment.quit = { app in
+            check(actions.admissions == 1, "The request is admitted before anything happens")
+            actions.quits.append(app.pid); return actions.accepts
+        }
+        actionEnvironment.isRunning = { _ in actions.closesAfter.map { actions.waits < $0 } ?? true }
+        actionEnvironment.sleep = { _ in actions.waits += 1 }
+        actionEnvironment.changeWindow = { app, action in
+            check(actions.admissions == 1, "The request is admitted before anything happens")
+            actions.windows.append(action.rawValue + ":" + app.id); return actions.outcome
+        }
+        func request(_ action: AppControlAction, _ name: String, _ app: AppCandidate) -> NamedAppAction {
+            let text = action.rawValue + " " + name
+            return NamedAppAction(app: app, name: name, nameStart: 1, action: action, range: 0..<PhraseMatcher.words(text).count,
+                                  pattern: PhrasePattern(text: text, similar: false, slot: action.slot))
+        }
+        // A new owner each time, so each case reads its own installed apps.
+        func act(_ action: AppControlAction, _ name: String, _ app: AppCandidate, valid: Bool = true, admits: Bool = true) async -> DesktopCommandResult {
+            actions.reset()
+            return await DesktopCommands(environment: actionEnvironment).control(request(action, name, app), valid: { valid },
+                willAttempt: { if admits { actions.admissions += 1 }; return admits })
+        }
+        probe.session = .interactive
+        actions.closesAfter = 2
+        result = await act(.quit, "chrome", chrome)
+        check(result == .init(message: "Quit Google Chrome", diagnostic: "confirmed") && actions.quits == [chrome.pid] && actions.admissions == 1,
+              "Quit is confirmed only once the app has closed")
+        actions.closesAfter = nil
+        result = await act(.quit, "codex", codex)
+        check(result == .init(message: "Asked Codex to quit. It may be waiting for you to save or confirm.", diagnostic: "waiting")
+              && actions.quits == [codex.pid] && actions.waits == DesktopCommands.quitChecks, "An app asking about unsaved work is asked once and left open")
+        actions.accepts = false
+        result = await act(.quit, "codex", codex)
+        check(result.diagnostic == "refused" && actions.quits.count == 1 && actions.waits == 0, "A refused request isn't repeated or forced")
+        actions.accepts = true; actions.closesAfter = 0
+
+        // The name must still mean the same running app once every installed app is known.
+        actions.running = [chrome, codex]
+        actions.installed = installed + [installedApp("com.openai.chat", "ChatGPT")]
+        for action in AppControlAction.allCases {
+            result = await act(action, "chat gpt", codex)
+            check(result == .init(message: "ChatGPT isn't open.", diagnostic: "not-open") && actions.untouched,
+                  "Codex shares this spelling but isn't the closed app you named: \(action.rawValue)")
+        }
+        let store = AppCandidate(id: "fixture.store", names: ["Store"], pid: 123)
+        actions.running = [store]
+        actions.installed = [installedApp("com.apple.AppStore", "App Store")]
+        let nameClash = NamedAppAction(app: store, name: "store", nameStart: 2, action: .quit, range: 0..<3,
+            pattern: PhrasePattern(text: "quit app store", similar: false, slot: .quitAppPhrase))
+        actions.reset()
+        result = await DesktopCommands(environment: actionEnvironment).control(nameClash,
+            willAttempt: { actions.admissions += 1; return true })
+        check(result.diagnostic == "not-resolved" && actions.untouched, "Quit App Store must never quit Store if App Store is closed")
+        actions.installed = installed
+        for (label, open) in [("closed", [codex]), ("restarted", [AppCandidate(id: chrome.id, names: chrome.names, pid: 99)]),
+                              ("two copies", [chrome, AppCandidate(id: chrome.id, names: chrome.names, pid: 99)])] {
+            actions.running = open
+            for action in AppControlAction.allCases {
+                result = await act(action, "chrome", chrome)
+                check(["not-open", "not-resolved"].contains(result.diagnostic) && actions.untouched, "Nothing happens when the named app has changed: \(label)")
+            }
+        }
+        let finder = AppCandidate(id: DesktopCommands.finderID, names: ["Finder"], pid: 31)
+        actions.running = running + [finder]
+        result = await act(.quit, "finder", finder)
+        check(result.diagnostic == "protected" && actions.untouched, "Finder isn't asked to quit")
+        result = await act(.minimise, "finder", finder)
+        check(result.message == "Minimised Finder" && actions.windows == ["minimise:" + finder.id], "A Finder window can still be minimised")
+
+        for action in AppControlAction.allCases {
+            result = await act(action, "chrome", chrome, valid: false)
+            check(result.diagnostic == "expired" && actions.untouched, "An expired request does nothing")
+            result = await act(action, "chrome", chrome, admits: false)
+            check(result.diagnostic == "expired" && actions.untouched, "A request that isn't admitted does nothing")
+            probe.session = .locked
+            result = await act(action, "chrome", chrome)
+            check(result.diagnostic == "session-locked" && actions.untouched, "Nothing happens on a locked Mac")
+            probe.session = .interactive
+            var locks = actionEnvironment
+            locks.installed = { probe.session = .locked; return installed }
+            result = await DesktopCommands(environment: locks).control(request(action, "chrome", chrome), willAttempt: { actions.admissions += 1; return true })
+            check(result.diagnostic == "session-locked" && actions.untouched, "Locking during the name check stops the request")
+            probe.session = .interactive
+            let stopped = Task { await act(action, "chrome", chrome) }
+            stopped.cancel()
+            check(await stopped.value.diagnostic == "cancelled" && actions.untouched, "A cancelled request does nothing")
+        }
+        for (outcome, diagnostic) in [(AppWindowChange.Outcome.done, "confirmed"), (.already, "already"), (.noWindow, "no-window"),
+                                      (.unsupported, "unsupported"), (.accessibility, "accessibility"), (.gone, "not-open"),
+                                      (.refused, "refused"), (.unconfirmed, "unconfirmed")] {
+            actions.outcome = outcome
+            for action in [AppControlAction.minimise, .fullScreen] {
+                result = await act(action, "chrome", chrome)
+                check(result.diagnostic == diagnostic && result.message?.isEmpty == false && actions.quits.isEmpty
+                      && actions.windows == [action.rawValue + ":" + chrome.id], "One window request with an honest result: \(action.rawValue) \(diagnostic)")
+            }
+        }
+
+        // One window changes once, then is read back.
+        func change(_ initial: Bool?, settable: Bool = true, open: Bool = true, accepted: Bool = true,
+                    changesAfter: Int? = 0) async -> (outcome: AppWindowChange.Outcome, sets: Int) {
+            var sets = 0, waits = 0
+            let outcome = await AppWindowChange(read: {
+                if sets > 0, let changesAfter, waits >= changesAfter { return true }
+                return initial
+            }, canSet: { settable }, stillOpen: { open }, set: { sets += 1; return accepted }, keepWaiting: {
+                waits += 1; return waits <= 5
+            }).perform()
+            return (outcome, sets)
+        }
+        check(await change(false) == (.done, 1), "Set the state once and verify it")
+        check(await change(false, changesAfter: 3) == (.done, 1), "A window that animates is still changed once")
+        check(await change(true) == (.already, 0), "Repeating the request never undoes it")
+        check(await change(nil) == (.unsupported, 0), "Unreadable windows are left alone")
+        check(await change(false, settable: false) == (.unsupported, 0), "A window without that state is left alone")
+        check(await change(false, open: false) == (.gone, 0), "An app that closed first is left alone")
+        check(await change(false, accepted: false) == (.refused, 1), "A refused change isn't repeated")
+        check(await change(false, changesAfter: nil) == (.unconfirmed, 1), "An unconfirmed change isn't repeated or called done")
+        func pick(_ focused: String?, _ main: String?, _ windows: [String]) -> String? {
+            AppWindowChange.target(focused: focused, main: main, windows: windows) { !$0.hasPrefix("panel") }
+        }
+        check(pick("one", "two", ["one", "two"]) == "one" && pick("panel", "two", ["panel", "one", "two"]) == "two", "The window in use comes first, never a panel")
+        check(pick(nil, nil, ["panel", "one"]) == "one" && pick(nil, nil, ["one", "two"]) == nil && pick("panel", nil, ["panel"]) == nil,
+              "Several possible windows are never guessed")
+        // The live quit refuses this process and an app without a process before asking macOS.
+        for pid in [ProcessInfo.processInfo.processIdentifier, nil] {
+            let own = AppCandidate(id: "fixture.own", names: ["Fixture"], pid: pid)
+            check(!DesktopCommands.isRunning(own) && !DesktopCommands.quitRunning(own), "Hey Mac never quits itself")
+        }
 
         print("Passed \(checks) desktop command checks")
     }

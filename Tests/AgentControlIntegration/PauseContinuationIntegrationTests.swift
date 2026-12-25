@@ -1005,6 +1005,8 @@ import FluidAudio
             desktop.installed = { [] }
             desktop.activate = { _ in XCTFail("No activation"); return false }
             desktop.open = { _ in XCTFail("No launch"); return false }
+            desktop.quit = { _ in XCTFail("No quit"); return false }
+            desktop.changeWindow = { _, _ in XCTFail("No window change"); return .refused }
             model.desktopCommands = DesktopCommands(environment: desktop)
             let slots = HomeCommand.all.flatMap(\.slots)
             XCTAssertEqual(Set(slots), Set(PhraseSlot.allCases.filter { !$0.isRetiredWindowPreset }))
@@ -1014,6 +1016,7 @@ import FluidAudio
                 switch slot {
                 case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: text = "Fixture Editor " + text
                 case .switchAppPhrase, .openAppPhrase: text += " Fixture Editor"; action = "app"
+                case .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase: text += " Fixture Editor"
                 case .spotifyVolumePhrase, .outputVolumePhrase, .youtubeVolumePhrase, .lightBrightnessPhrase: text += " plus ten"
                 case .lightColourPhrase: text += " warm white"
                 case .setSpeedPhrase: text += " fast"
@@ -2381,8 +2384,10 @@ import FluidAudio
         defaults.removeObject(forKey: CommandRejectionWords.preferenceKey)
         defaults.removeObject(forKey: CommandRejectionWords.sentencePreferenceKey)
         // These parser/rollover witnesses explicitly select the supported literal mode.
+        // Quit, Minimise and Full screen keep their pauses unless each one is turned off.
         defaults.set(false, forKey: CommandTimingSettings.enabledPreferenceKey)
-        defaults.removeObject(forKey: CommandTimingSettings.preferenceKey)
+        defaults.set(Dictionary(uniqueKeysWithValues: CommandTimingSettings.alwaysPaused.map { ($0, CommandTimingSettings.Mode.literal.rawValue) }),
+                     forKey: CommandTimingSettings.preferenceKey)
         defaults.set(false, forKey: "soundEffects")
         let voice = NativeVoice(transport: .init(snapshot: {
             VoiceSnapshot(pid: nil, inputRunning: false, recorderRunning: false, microphone: nil, accessibilityAllowed: true)
@@ -2404,6 +2409,8 @@ import FluidAudio
         desktop.isFrontmost = { _ in false }; desktop.reveal = { _ in false }
         desktop.activate = { _ in XCTFail("No activation"); return false }
         desktop.open = { _ in XCTFail("No app launch"); return false }
+        desktop.quit = { _ in XCTFail("No quit"); return false }
+        desktop.changeWindow = { _, _ in XCTFail("No window change"); return .refused }
         model.desktopCommands = DesktopCommands(environment: desktop)
         let output = "HChat unavailable fixture " + UUID().uuidString
         XCTAssertFalse(SpeakerOutput.helperInstalled, "No real helper exists in this private profile")

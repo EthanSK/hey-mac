@@ -2668,6 +2668,140 @@
       }
     },
     {
+      "id": "APP-QUIT-01",
+      "slot": "quitAppPhrase",
+      "polarity": "positive",
+      "text": "Quit app Fixture",
+      "note": "Waits for the pause after the name even with app-wide sentence timing off, then asks once.",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "quitAppPhrase:fixture.active"
+        ],
+        "progress": 0.5
+      },
+      "arguments": [
+        "Fixture"
+      ]
+    },
+    {
+      "id": "APP-QUIT-N1",
+      "slot": "quitAppPhrase",
+      "polarity": "negative",
+      "text": "Quit app Qzxv",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "unknown app name"
+      }
+    },
+    {
+      "id": "APP-QUIT-N2",
+      "slot": "quitAppPhrase",
+      "polarity": "negative",
+      "text": "I want to quit Fixture",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "no pause before the request",
+        "progress": 0.5
+      }
+    },
+    {
+      "id": "APP-QUIT-CUST",
+      "slot": "customScript",
+      "polarity": "positive",
+      "text": "Quit Fixture",
+      "final": true,
+      "customRoute": "native",
+      "setup": {
+        "existingCustomCommands": [
+          [
+            "Quit Fixture"
+          ]
+        ]
+      },
+      "note": "A custom command saved with these words keeps them.",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "customScript:#1"
+        ]
+      }
+    },
+    {
+      "id": "APP-MIN-01",
+      "slot": "minimiseAppPhrase",
+      "polarity": "positive",
+      "text": "Minimize Fixture",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "minimiseAppPhrase:fixture.active"
+        ],
+        "progress": 0.5
+      },
+      "arguments": [
+        "Fixture"
+      ]
+    },
+    {
+      "id": "APP-MIN-N1",
+      "slot": "minimiseAppPhrase",
+      "polarity": "negative",
+      "text": "Minimise app Qzxv",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "unknown app name"
+      }
+    },
+    {
+      "id": "APP-FULL-01",
+      "slot": "fullScreenAppPhrase",
+      "polarity": "positive",
+      "text": "Full screen Fixture",
+      "note": "Verb first is macOS full screen. SNAP-FULL-01 keeps the name-first window size.",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "fullScreenAppPhrase:fixture.active"
+        ],
+        "progress": 0.5
+      },
+      "arguments": [
+        "Fixture"
+      ]
+    },
+    {
+      "id": "APP-FULL-02",
+      "slot": "fullScreenAppPhrase",
+      "polarity": "positive",
+      "text": "Fixture | full screen Fixture",
+      "note": "A real pause starts a new request, so the earlier name does not turn it into a window size.",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "fullScreenAppPhrase:fixture.active"
+        ],
+        "progress": 0.5
+      }
+    },
+    {
+      "id": "APP-FULL-N1",
+      "slot": "fullScreenAppPhrase",
+      "polarity": "negative",
+      "text": "Full screen app Qzxv",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "unknown app name"
+      }
+    },
+    {
       "id": "INPUT-01",
       "slot": "switchInputPhrase",
       "polarity": "positive",
