@@ -47,6 +47,147 @@ import XCTest
         return timeout
     }
 
+    private final class CloseControls: ObservableObject {
+        @Published var editing = false
+        @Published var nested = false
+        var saves = 0
+        var backgroundClicks = 0
+    }
+    private struct TestEditor: View {
+        @ObservedObject var controls: CloseControls
+        var body: some View {
+            CustomCommandEditor(command: nil, section: .notifications, save: { _ in controls.saves += 1 })
+                .settingsSheet(isPresented: $controls.nested) {
+                    AppOptionsDialog(title: "Nested settings", symbol: "gear") { Text("Details") }
+                }
+        }
+    }
+    private struct CloseFixture: View {
+        @ObservedObject var controls: CloseControls
+        var body: some View {
+            Color(nsColor: .windowBackgroundColor)
+                .onTapGesture { controls.backgroundClicks += 1 }
+                .settingsSheet(isPresented: $controls.editing) { TestEditor(controls: controls) }
+                .modifier(SettingsPalette())
+                .modifier(HChatHeaderBar(title: "Hey Mac"))
+        }
+    }
+
+    func testCommandEditorExitsWhileScrolledWithoutSavingOrClickingThrough() async throws {
+        let limit = limitFixture()
+        defer { limit.cancel() }
+        _ = try fixture()
+        let panel = SettingsDragPanel(contentRect: NSRect(x: -20000, y: -20000, width: 474, height: 470),
+                              styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let controls = CloseControls()
+        let root = NSHostingView(rootView: CloseFixture(controls: controls))
+        root.sizingOptions = []
+        panel.contentView = root
+        panel.orderBack(nil)
+        func settle() async throws {
+            for _ in 0..<7 { root.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(16)) }
+        }
+        func scroll(_ view: NSView) -> NSScrollView? {
+            if let box = view as? NSScrollView { return box }
+            for child in view.subviews { if let box = scroll(child) { return box } }
+            return nil
+        }
+        func capture(_ name: String) throws {
+            guard let folder = ProcessInfo.processInfo.environment["HCHAT_COMMAND_SETTINGS_CAPTURE_DIR"] else { return }
+            let bitmap = try XCTUnwrap(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
+                URL(fileURLWithPath: folder).appendingPathComponent("close-" + name + ".png"))
+        }
+        try await settle()
+        for useButton in [true, false] {
+            panel.appearance = NSAppearance(named: useButton ? .aqua : .darkAqua)
+            controls.editing = true
+            try await settle()
+            let box = try XCTUnwrap(scroll(root))
+            let frame = box.convert(box.bounds, to: nil)
+            let outside = NSPoint(x: 10, y: frame.midY)
+            let extent = try XCTUnwrap(box.documentView).bounds.height - box.contentView.bounds.height
+            XCTAssertGreaterThan(extent, 0)
+            box.contentView.scroll(to: .init(x: 0, y: extent))
+            box.reflectScrolledClipView(box.contentView)
+            try await settle()
+            try capture(useButton ? "light" : "dark")
+            XCTAssertGreaterThan(box.contentView.bounds.minY, 0)
+            try clickInFixture(panel, at: .init(x: frame.minX + 5, y: frame.maxY + 10))
+            try await settle()
+            XCTAssertTrue(controls.editing, "Empty space inside the header must not dismiss")
+            if useButton {
+                let before = box.contentView.bounds.minY
+                controls.nested = true
+                try await settle()
+                try clickInFixture(panel, at: outside)
+                try await settle()
+                XCTAssertFalse(controls.nested)
+                XCTAssertTrue(controls.editing)
+                XCTAssertEqual(box.contentView.bounds.minY, before, accuracy: 1)
+                try clickInFixture(panel, at: .init(x: frame.maxX - 32, y: frame.maxY + 27))
+            } else {
+                let hit = try XCTUnwrap(root.hitTest(root.superview!.convert(outside, from: nil)) as? SettingsBackdrop.Area)
+                func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .init(x: x, y: outside.y),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                }
+                let originalX = panel.frame.minX
+                hit.mouseDown(with: try event(.leftMouseDown, 10))
+                hit.mouseDragged(with: try event(.leftMouseDragged, 18))
+                hit.mouseUp(with: try event(.leftMouseUp, 10))
+                try await settle()
+                XCTAssertEqual(panel.drags, 1)
+                XCTAssertEqual(panel.frame.minX, originalX - 40, accuracy: 1)
+                XCTAssertTrue(controls.editing)
+                try clickInFixture(panel, at: outside)
+            }
+            try await settle()
+            XCTAssertFalse(controls.editing)
+            XCTAssertNil(scroll(root))
+            XCTAssertEqual(controls.saves, 0)
+            XCTAssertEqual(controls.backgroundClicks, 0)
+        }
+
+        // A draft needs an explicit choice. Exercise both responses in this
+        // panel only, without global events, real command actions or saves.
+        controls.editing = true
+        try await settle()
+        let form = try XCTUnwrap(scroll(root))
+        let rect = form.convert(form.bounds, to: nil)
+        let doc = try XCTUnwrap(form.documentView)
+        let height = doc.bounds.height
+        form.contentView.scroll(to: .init(x: 0, y: height - form.contentView.bounds.height))
+        form.reflectScrolledClipView(form.contentView)
+        try await settle()
+        try clickInFixture(panel, at: .init(x: rect.minX + 88, y: rect.maxY - 16))
+        try await settle()
+        XCTAssertGreaterThan(doc.bounds.height, height, "Add argument should change the draft")
+        func buttons(_ view: NSView) -> [NSButton] {
+            [view as? NSButton].compactMap { $0 } + view.subviews.flatMap(buttons)
+        }
+        for action in ["Keep editing", "Discard"] {
+            try clickInFixture(panel, at: .init(x: 10, y: rect.midY))
+            try await settle()
+            for _ in 0..<8 where panel.attachedSheet == nil { try await settle() }
+            let alert = try XCTUnwrap(panel.attachedSheet)
+            defer { if panel.attachedSheet === alert { panel.endSheet(alert) } }
+            XCTAssertTrue(controls.editing)
+            let choices = buttons(try XCTUnwrap(alert.contentView))
+            let choice = try XCTUnwrap(choices.first { $0.title == action }, "\(choices.map(\.title))")
+            choice.performClick(nil)
+            try await settle()
+            for _ in 0..<8 where panel.attachedSheet === alert { try await settle() }
+            XCTAssertEqual(controls.editing, action == "Keep editing")
+            if controls.editing { XCTAssertGreaterThan(doc.bounds.height, height) }
+            XCTAssertEqual(controls.saves, 0)
+        }
+    }
+
     func testTrackingControlReceivesReleaseInsideMouseDown() throws {
         _ = try fixture()
         final class Tracker: NSView {

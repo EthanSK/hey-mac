@@ -192,6 +192,14 @@ struct CustomCommandEditor: View {
     private let saveTiming: ((CustomScriptPhrases.Command, CommandTimingSettings.Mode) -> Void)?
     private enum ImportTarget { case script, folder, app }
 
+    private let initialDraft: CustomCommandDraft
+    private let initialTiming: CommandTimingSettings.Mode
+    private let initialRejection: CommandRejectionWords.Entry
+    private let initialSound: FeedbackSounds.CustomSoundDraft
+    private var hasChanges: Bool {
+        draft != initialDraft || soundDraft != initialSound || timingDraft != initialTiming ||
+            rejectionDraft != initialRejection || !rejectionValid
+    }
     private let title: String
     private let otherOwners: [String: String]
     private let searchPath: String
@@ -217,13 +225,17 @@ struct CustomCommandEditor: View {
         title = command?.name ?? "Add custom command"
         var initial = CustomCommandDraft(command)
         if command == nil { initial.group = section.assignment }
+        initialDraft = initial
+        initialTiming = timing
+        initialRejection = rejection
         _draft = State(initialValue: initial)
         _timingDraft = State(initialValue: timing)
         _rejectionDraft = State(initialValue: rejection)
         self.rejectionLoadValid = rejectionLoadValid; self.saveRejection = saveRejection
         self.timingEnabled = timingEnabled; self.saveTiming = saveTiming
         self.timingValid = timingValid
-        _soundDraft = State(initialValue: FeedbackSounds.CustomSoundDraft(identity: initial.command.soundIdentity, defaults: soundDefaults))
+        initialSound = FeedbackSounds.CustomSoundDraft(identity: initial.command.soundIdentity, defaults: soundDefaults)
+        _soundDraft = State(initialValue: initialSound)
         self.soundDefaults = soundDefaults; self.previewSound = previewSound; self.previewCustom = previewCustom
         self.saveWithSound = saveWithSound
         self.otherOwners = otherOwners; self.searchPath = searchPath; self.save = save; self.delete = delete
@@ -251,17 +263,6 @@ struct CustomCommandEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    HChatSectionTitle(title: title, symbol: "terminal.fill")
-                    Spacer()
-                    Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("customCommandCancel")
-                        .help("Close without saving changes to this command.")
-                    let problem = saveProblem
-                    Button("Done", systemImage: "checkmark", action: finish).keyboardShortcut(.defaultAction)
-                        .disabled(problem != nil).accessibilityIdentifier("customCommandSave")
-                        .help(problem ?? "Save without running this command.")
-                }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -334,7 +335,13 @@ struct CustomCommandEditor: View {
             }
             .hchatForm()
         }
-        .settingsDialog(width: 540)
+        .settingsDialog(width: 540, title: title, symbol: "terminal.fill",
+                        closeID: "customCommandCancel", needsDiscard: hasChanges, actions: {
+            let problem = saveProblem
+            Button("Done", systemImage: "checkmark", action: finish).keyboardShortcut(.defaultAction)
+                .disabled(problem != nil).accessibilityIdentifier("customCommandSave")
+                .help(problem ?? "Save without running this command.")
+        })
         // Checks read only the chosen path's file type and first line. They never run it.
         .onAppear { checkScript(); checkFolder() }
         .onChange(of: draft.executable) { _, _ in checkScript() }

@@ -88,7 +88,7 @@ struct FollowListeningRuleButton: View {
     var body: some View {
         Button("Use saved condition", systemImage: "arrow.triangle.2.circlepath") { model.followListeningRule() }
             .disabled(editing || model.busy)
-            .help(editing ? "Save or cancel your changes first." : model.busy ? ControlHelp.busy : "Clear your manual choice and check the saved condition now.")
+            .help(editing ? "Save or discard your changes first." : model.busy ? ControlHelp.busy : "Clear your manual choice and check the saved condition now.")
             .accessibilityIdentifier("followListeningRule")
     }
 }
@@ -127,7 +127,6 @@ struct ListeningSettings: View {
     @ObservedObject var model: GateModel
     @State private var draft: ListeningRule
     @State private var invalid = false
-    @DismissSettings private var dismiss
     init(model: GateModel) {
         self.model = model
         _draft = State(initialValue: model.listeningRule)
@@ -135,13 +134,6 @@ struct ListeningSettings: View {
     private var editing: Bool { draft != model.listeningRule }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                HChatSectionTitle(title: "Listening", symbol: "mic.fill")
-                Spacer()
-                Button(editing ? "Cancel" : "Done", systemImage: editing ? "xmark" : "checkmark") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .help(editing ? "Discard changes to the condition." : "Close Listening settings.")
-            }
             ListeningAutomationToggle(model: model)
             Picker("Listen when", selection: $draft.condition) {
                 ForEach(ListeningRule.Condition.allCases, id: \.rawValue) { condition in
@@ -182,13 +174,6 @@ struct ListeningSettings: View {
             if !(0...600).contains(draft.delay) {
                 Text("Enter a delay from 0 to 600 seconds.").foregroundStyle(.orange)
             } else if invalid { Label("Enter the full path to an executable file.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-            if editing {
-                Button("Save condition", systemImage: "checkmark") {
-                    invalid = !model.setListeningRule(draft)
-                }.help(!(0...600).contains(draft.delay) ? "Enter a delay from 0 to 600 seconds first." : "Save this condition. It takes effect when automatic listening is on and there’s no manual override.")
-                .disabled(!(0...600).contains(draft.delay))
-                .accessibilityIdentifier("saveListeningRule")
-            }
             Divider()
             LabeledContent("Active displays") { Text("\(model.dock.activeDisplays)").monospacedDigit() }
             DockStatus(dock: model.dock)
@@ -201,12 +186,20 @@ struct ListeningSettings: View {
                     Text(model.listeningCheck).foregroundStyle(.secondary)
                     Button("Check again", systemImage: "arrow.clockwise") { model.recheckListeningRule() }
                         .disabled(editing)
-                        .help(editing ? "Save or cancel your changes first." : "Run the saved script and use its result now.")
+                        .help(editing ? "Save or discard your changes first." : "Run the saved script and use its result now.")
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: draft) { _, _ in invalid = false }
-        .padding(20).settingsDialog(width: 470)
+        .padding(20).settingsDialog(width: 470, title: "Listening", symbol: "mic.fill", needsDiscard: editing, actions: {
+            if editing {
+                Button("Save condition", systemImage: "checkmark") {
+                    invalid = !model.setListeningRule(draft)
+                }.help(!(0...600).contains(draft.delay) ? "Enter a delay from 0 to 600 seconds first." : "Save this condition. It takes effect when automatic listening is on and there’s no manual override.")
+                .disabled(!(0...600).contains(draft.delay))
+                .accessibilityIdentifier("saveListeningRule")
+            }
+        })
     }
 }

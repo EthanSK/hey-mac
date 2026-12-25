@@ -208,17 +208,9 @@ struct NotificationReplyControlEditor: View {
     let preview: ((FeedbackSounds.Preview) -> Void)?
     var rejectionWords: Binding<CommandRejectionWords.Entry>? = nil
     var rejectionLoadValid = true
-    @DismissSettings private var dismiss
     @State private var showingDictionary = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                HChatSectionTitle(title: control.title, symbol: "bubble.left.fill")
-                Spacer()
-                Button("Done", systemImage: "checkmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier(control.settingsIdentifier + "Done")
-                    .help("Close the settings for this notification command.")
-            }
             Text(control.help(commandSeconds: commandSeconds)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             // Same note as Home's phrase panels when Recognition's alternate spellings are off.
@@ -234,7 +226,8 @@ struct NotificationReplyControlEditor: View {
             if let rejectionWords { CommandRejectionWordsEditor(entry: rejectionWords, isValid: rejectionLoadValid) }
             Spacer(minLength: 0)
         }
-        .padding(20).settingsDialog(width: 460)
+        .padding(20).settingsDialog(width: 460, title: control.title, symbol: "bubble.left.fill",
+                                    closeID: control.settingsIdentifier + "Done")
         .settingsSheet(isPresented: $showingDictionary) {
             PhraseDictionaryEditor(slot: nil, phrase: control.phrase, dictionary: $dictionary,
                 builtIn: control.builtIn, similar: similar, validate: validate)

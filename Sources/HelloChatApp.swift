@@ -1344,6 +1344,7 @@ struct SpeakerOutputEditor: View {
     private let timingValid: Bool
     private let saveTiming: (CommandTimingSettings.Mode) -> Void
     private let initial: SpeakerOutputSettings
+    private let initialEnabled: Bool
     private let initialRepeat: Bool
     private let initialSound: String
     private let initialPlurals: Bool?
@@ -1386,6 +1387,7 @@ struct SpeakerOutputEditor: View {
         initialRepeat = CommandRepetition.enabled(RepeatCountToggle.speakerOutput)
         initialSound = UserDefaults.standard.string(forKey: FeedbackSounds.preferenceKey("speakerOutput")) ?? "default"
         self.initialPlurals = initialPlurals; self.pluralsEnabled = pluralsEnabled
+        self.initialEnabled = initialEnabled
         _enabledDraft = State(initialValue: initialEnabled)
         _validation = State(initialValue: Self.validate(initial, avoiding: otherPatterns, literalPhrases: literalPhrases))
         _repeatDraft = State(initialValue: initialRepeat)
@@ -1423,24 +1425,14 @@ struct SpeakerOutputEditor: View {
         }
     }
     // Turning off an invalid saved command must not require repairing its phrases first. — GPT-6.1 Sol
-    private var onlyDisabling: Bool {
-        !enabledDraft && draft == initial && repeatDraft == initialRepeat && soundDraft == initialSound && pluralsDraft == initialPlurals && timingDraft == initialTiming && rejectionDraft == initialRejection && rejectionValid
+    private var hasChanges: Bool {
+        draft != initial || repeatDraft != initialRepeat || soundDraft != initialSound || pluralsDraft != initialPlurals ||
+            timingDraft != initialTiming || rejectionDraft != initialRejection || !rejectionValid
     }
+    private var onlyDisabling: Bool { !enabledDraft && !hasChanges }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    HChatSectionTitle(title: HomeCommand.speakerOutput.title, symbol: "speaker.wave.2.fill")
-                    Spacer()
-                    Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                        .help("Discard changes to speaker names, outputs and command settings.")
-                    Button("Done", systemImage: "checkmark") { finish() }
-                        .disabled(!rejectionValid || problem != nil && !onlyDisabling)
-                        .keyboardShortcut(.defaultAction).accessibilityIdentifier("speakerOutputSave")
-                        .help(!rejectionValid ? "Check the phrases and rejection words before saving."
-                            : onlyDisabling ? "Turn off this command and keep your saved speakers."
-                            : (problem ?? "Save these choices without switching speakers."))
-                }
                 Text("Say a phrase, then a speaker name, such as “Switch audio to Kitchen”.")
                     .foregroundStyle(.secondary)
                 CommandEnabledToggle(command: .speakerOutput, isOn: $enabledDraft)
@@ -1533,7 +1525,15 @@ struct SpeakerOutputEditor: View {
             }
             .hchatForm()
         }
-        .settingsDialog(width: 600)
+        .settingsDialog(width: 600, title: HomeCommand.speakerOutput.title, symbol: "speaker.wave.2.fill",
+                        needsDiscard: enabledDraft != initialEnabled || hasChanges, actions: {
+            Button("Done", systemImage: "checkmark") { finish() }
+                .disabled(!rejectionValid || problem != nil && !onlyDisabling)
+                .keyboardShortcut(.defaultAction).accessibilityIdentifier("speakerOutputSave")
+                .help(!rejectionValid ? "Check the phrases and rejection words before saving."
+                    : onlyDisabling ? "Turn off this command and keep your saved speakers."
+                    : (problem ?? "Save these choices without switching speakers."))
+        })
         .onAppear { soundDraft = savedSound }
         .onChange(of: draft) { _, settings in
             validation = Self.validate(settings, avoiding: otherPatterns, literalPhrases: literalPhrases)
@@ -2141,7 +2141,6 @@ struct SpotifyVolumeSettings: View {
 struct CommandPhrasesView: View {
     @ObservedObject var model: GateModel
     let slots: [PhraseSlot]
-    @DismissSettings private var dismiss
     @FocusState private var focus: PhraseFocus?
     @State private var showingAppSpellings = false
     @State private var showingSound = false
@@ -2162,13 +2161,6 @@ struct CommandPhrasesView: View {
     var body: some View {
         ScrollViewReader { reader in
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    HChatSectionTitle(title: slots.first?.settingsTitle ?? "Phrases", symbol: "waveform")
-                    Spacer()
-                    // Rows save as you type, so Done only closes. Escape does the same.
-                    Button("Done", systemImage: "checkmark") { commitFocused(); dismiss() }.buttonStyle(HChatButtonStyle(primary: true)).keyboardShortcut(.cancelAction)
-                        .help("Finish editing and close. Phrase changes are saved as you type.")
-                }
                 if let first = slots.first, let command = HomeCommand.containing(first) {
                     VStack(alignment: .leading, spacing: 9) {
                         CommandEnabledToggle(command: command, isOn: Binding(
@@ -2276,7 +2268,8 @@ struct CommandPhrasesView: View {
                 }.padding(2)
             }
             .padding(20)
-            .settingsDialog(width: 570)
+            .settingsDialog(width: 570, title: slots.first?.settingsTitle ?? "Phrases",
+                            symbol: "waveform", beforeClose: commitFocused)
             .onChange(of: addedRow) { _, id in
                 if let id {
                     reader.scrollTo(id, anchor: .center)
@@ -2392,7 +2385,6 @@ private struct AppSpellingsView: View {
     // Reads only the app spellings, so the long app list isn't rebuilt on every transcript update.
     let model: GateModel
     @State private var names: AppNameSpellings
-    @DismissSettings private var dismiss
     @State private var apps: [AppCandidate] = []
     @State private var loaded = false
     @State private var selectedID: String? = nil
@@ -2404,6 +2396,10 @@ private struct AppSpellingsView: View {
     init(model: GateModel) {
         self.model = model
         _names = State(initialValue: model.appNameSpellings)
+    }
+    private var originalNames: String {
+        guard let selected else { return "" }
+        return (editingExclusions ? names.excludedNames(for: selected.id) : names.spellings(for: selected.id)).joined(separator: "\n")
     }
     private var selected: AppCandidate? { apps.first { $0.id == selectedID } }
     private var filtered: [AppCandidate] {
@@ -2421,13 +2417,6 @@ private struct AppSpellingsView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                HChatSectionTitle(title: "App spellings", symbol: "app.dashed")
-                Spacer()
-                Button("Done", systemImage: "checkmark") { dismiss() }.disabled(editing)
-                    .accessibilityIdentifier("appSpellingsClose")
-                    .help(editing ? Self.finishEditingHelp : "Close the list of app names and spellings.")
-            }
             Text("Other names Hey Mac accepts for each app, for every app phrase. App names work unless excluded.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 16) {
@@ -2450,9 +2439,9 @@ private struct AppSpellingsView: View {
                 }
             }
         }.padding(16).frame(height: 460)
-        .settingsDialog(width: 600)
+        .settingsDialog(width: 600, title: "App spellings", symbol: "app.dashed",
+                        closeID: "appSpellingsClose", needsDiscard: editing && draft != originalNames)
             .interactiveDismissDisabled(editing)
-            .onExitCommand { if editing { editing = false } else { dismiss() } }
             .onReceive(model.$appNameSpellings) { names = $0 }
             .task {
                 apps = await model.appSpellingChoices()
@@ -2472,7 +2461,7 @@ private struct AppSpellingsView: View {
                     .help(editingExclusions ? "Spoken names Hey Mac won’t accept for this app, one per line." : "Other names for this app, one per line.")
                     .focused($editorFocused)
                 if let validation { Text(validation).font(.caption).foregroundStyle(.red).accessibilityIdentifier("appSpellingError") }
-                // An edit inside the sheet uses Save; Done closes the sheet.
+                // Save commits these names. Closing the panel checks for unsaved edits.
                 HStack {
                     Button("Cancel", systemImage: "xmark") { editing = false }.accessibilityIdentifier("appSpellingCancel")
                         .help("Discard changes to these names.")
@@ -2713,19 +2702,10 @@ struct PhraseDictionaryEditor: View {
     @State private var draft = ""
     @State private var error: String?
     @State private var importing = false
-    // Same finish as the other draft editors: Cancel discards, Done saves a valid list and closes.
+    // Only Done saves the list. Check for unsaved edits before closing.
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HChatSectionTitle(title: "Alternate spellings", symbol: "character.book.closed.fill")
-                    Text("For “\(phrase)”").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                    .help("Discard changes to these spellings.")
-                Button("Done", systemImage: "checkmark") { finish() }.accessibilityIdentifier("phraseDictionarySave").help("Save these spellings.")
-            }
+            Text("For “\(phrase)”").font(.subheadline).foregroundStyle(.secondary)
             Text("One per line. Leave empty to use only the phrase.")
                 .font(.caption).foregroundStyle(.secondary)
             if !similar {
@@ -2748,7 +2728,10 @@ struct PhraseDictionaryEditor: View {
                 Spacer()
             }
         }
-        .padding(20).settingsDialog(width: 540).interactiveDismissDisabled()
+        .padding(20).settingsDialog(width: 540, title: "Alternate spellings", symbol: "character.book.closed.fill",
+                                    needsDiscard: draft != (dictionary ?? builtIn).joined(separator: "\n"), actions: {
+            Button("Done", systemImage: "checkmark") { finish() }.accessibilityIdentifier("phraseDictionarySave").help("Save these spellings.")
+        }).interactiveDismissDisabled()
         .onAppear { draft = (dictionary ?? builtIn).joined(separator: "\n") }
         .onChange(of: draft) { error = nil }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText]) { result in
@@ -3335,25 +3318,17 @@ struct RecommendedSetupStar: View {
 
 // Ethan's “priority order” editor, translated from Agent Flow's Audio Input Priority Order list:
 // add connected microphones, move them up or down and remove them. Rows save at once like phrase
-// rows, so Done only closes. MicrophoneInputs restarts listening only when the chosen microphone
+// rows, so closing needs no save. MicrophoneInputs restarts listening only when the chosen microphone
 // changes. The list stays editable while off, so an order can be ready before it takes over. The
 // last row shows where priority order goes when nothing listed is connected. — Claude Opus 5.5
 struct MicrophonePriorityEditor: View {
     @ObservedObject var inputs: MicrophoneInputs
     var title = "Command microphone"
-    @DismissSettings private var dismiss
     var body: some View {
         let entries = inputs.priority.entries
         let unlisted = inputs.devices.filter { input in !entries.contains { $0.uid == input.uid } }
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    HChatSectionTitle(title: title, symbol: "mic.fill")
-                    Spacer()
-                    Button("Done", systemImage: "checkmark") { dismiss() }.buttonStyle(HChatButtonStyle(primary: true)).keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("microphonePriorityDone")
-                        .help("Close the list. Changes to microphone priority are saved as you edit.")
-                }
                 Toggle("Priority order", isOn: Binding(get: { inputs.priority.enabled }, set: { inputs.setPriorityEnabled($0) }))
                     .toggleStyle(.checkbox)
                     .accessibilityIdentifier("microphonePriorityEnabled")
@@ -3371,7 +3346,7 @@ struct MicrophonePriorityEditor: View {
                 systemDefaultRow
             }
         }
-        .settingsDialog(width: 520)
+        .settingsDialog(width: 520, title: title, symbol: "mic.fill", closeID: "microphonePriorityDone")
     }
     private var systemDefaultRow: some View {
         let systemName = inputs.devices.first { $0.id == inputs.systemDefault }?.name

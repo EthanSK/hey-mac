@@ -217,7 +217,7 @@ struct SwitchInputSettingsView: View {
 }
 
 // One pairing's ordered fallbacks, in the Command microphone's shared priority rows. Edits save
-// at once through GateModel like the rest of the gear; Done only closes and nothing is selected.
+// at once through GateModel. Closing the panel does not select an input.
 // The last row states the refusal: with nothing listed connected, the name doesn't switch.
 // — Claude Opus 5.5
 struct SwitchInputFallbackEditor: View {
@@ -226,7 +226,6 @@ struct SwitchInputFallbackEditor: View {
     @ObservedObject var commandInputs: MicrophoneInputs
     let id: UUID
     let prefix: String
-    @DismissSettings private var dismiss
 
     var body: some View {
         let entry = model.switchInputNamedMicrophones.microphones.first { $0.id == id }
@@ -236,13 +235,6 @@ struct SwitchInputFallbackEditor: View {
         let title = entry?.title.isEmpty == false ? entry?.title ?? "" : "This name"
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    HChatSectionTitle(title: "Fallbacks for \(title)", symbol: "mic.fill")
-                    Spacer()
-                    Button("Done", systemImage: "checkmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("switchInputFallbackDone")
-                            .help("Close the list. Changes to the fallback order are saved as you edit.")
-                }
                 Text("When \(chosenName(entry)) isn’t connected, “\(prefix) \(title)” uses the first connected microphone below. Adding one here doesn’t switch to it.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if resolved?.fallback == false {
@@ -265,7 +257,7 @@ struct SwitchInputFallbackEditor: View {
                     .accessibilityIdentifier("switchInputFallbackNone")
             }
         }
-        .settingsDialog(width: 520)
+        .settingsDialog(width: 520, title: "Fallbacks for \(title)", symbol: "mic.fill", closeID: "switchInputFallbackDone")
         .onAppear { inputs.refresh() }
     }
     private func chosenName(_ entry: SwitchInputMicrophone?) -> String {

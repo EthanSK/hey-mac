@@ -4,6 +4,17 @@ import SwiftUI
 import XCTest
 @testable import HelloChat
 
+// Synthetic events target only this offscreen fixture. Intercept the
+// native window drag request before AppKit could track the user's pointer.
+@MainActor final class SettingsDragPanel: NSPanel {
+    var drags = 0
+    override func performDrag(with event: NSEvent) {
+        guard event.window === self else { return }
+        drags += 1
+        setFrameOrigin(.init(x: frame.minX - 40, y: frame.minY - 20))
+    }
+}
+
 @MainActor final class StartupSettingsIntegrationTests: XCTestCase {
     private func requireProfile() throws {
         let env = ProcessInfo.processInfo.environment
@@ -17,16 +28,6 @@ import XCTest
         return GateModel(enableSpotifyControl: false, speechModels: SpeechModelLibrary(preview: [.nemotron560: .init(availability: .bundled)]))
     }
 
-    // Synthetic events target only this offscreen fixture. Intercept the
-    // native window drag request before AppKit could track the user's pointer.
-    private final class DragPanel: NSPanel {
-        var drags = 0
-        override func performDrag(with event: NSEvent) {
-            guard event.window === self else { return }
-            drags += 1
-            setFrameOrigin(.init(x: frame.minX - 40, y: frame.minY - 20))
-        }
-    }
     private final class Controls: ObservableObject {
         @Published var voice = false
         @Published var listening = false
@@ -113,7 +114,7 @@ import XCTest
 
     func testPaletteContainmentAcrossSizesAndNestedEditors() async throws {
         let model = try fixture(), controls = Controls()
-        let window = DragPanel(contentRect: NSRect(x: -20000, y: -20000, width: 474, height: 630),
+        let window = SettingsDragPanel(contentRect: NSRect(x: -20000, y: -20000, width: 474, height: 630),
                          styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }

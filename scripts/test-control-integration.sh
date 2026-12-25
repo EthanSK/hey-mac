@@ -66,6 +66,7 @@ clicks=(
   "$prefix/testEveryHeadingAddsToItselfWithoutChangingItsSwitch"
   "$prefix/testKeepPlaceWhenOpeningAnotherExtension"
   "$prefix/testTrackingControlReceivesReleaseInsideMouseDown"
+  "$prefix/testCommandEditorExitsWhileScrolledWithoutSavingOrClickingThrough"
 )
 printf '%s\n' "$clicks[@]" > "$fixture/clicks.txt"
 grep -Fvx -f "$fixture/clicks.txt" "$fixture/selected.txt" > "$fixture/remaining.txt"

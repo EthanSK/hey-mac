@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Ethan wants each gear to present its own dialog. Size the window from
-// the whole editor, with one vertical scroll area when it exceeds the display.
+// the whole editor, with just the body scrolling below its fixed title and actions.
 struct SettingsDialogBounds: Equatable {
     let width: CGFloat
     let height: CGFloat
@@ -39,6 +39,7 @@ private extension EnvironmentValues {
     @Entry var settingsDeck: SettingsDeck?
     @Entry var paletteSize: CGSize?
     @Entry var currentEditorID: UUID?
+    @Entry var settingsOutsideClick: UUID?
 }
 
 // Standalone editor previews can still be presented in a native sheet.
@@ -65,8 +66,39 @@ private struct SettingsPresenter<ID: Hashable, Editor: View>: ViewModifier {
     }
 }
 
+// “Click the background outside” closes one editor. Defer the native window
+// drag until the pointer actually moves. Never forward the click to Home or
+// close an editor because a drag ended over the shade. — GPT-6.3 Astra
+struct SettingsBackdrop: NSViewRepresentable {
+    let close: () -> Void
+    final class Area: NSView {
+        var close: (() -> Void)?
+        private var press: NSEvent?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) { press = event }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = press, !isClick(event) else { return }
+            press = nil
+            window?.performDrag(with: start)
+        }
+        override func mouseUp(with event: NSEvent) {
+            let clicked = isClick(event)
+            press = nil
+            if clicked { close?() }
+        }
+        private func isClick(_ event: NSEvent) -> Bool {
+            guard let press, press.window === window, event.window === window else { return false }
+            let a = press.locationInWindow, b = event.locationInWindow
+            return hypot(a.x - b.x, a.y - b.y) < 4 && bounds.contains(convert(b, from: nil))
+        }
+    }
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) { view.close = close }
+}
+
 struct SettingsPalette: ViewModifier {
     @StateObject private var deck = SettingsDeck()
+    @State private var outside: (editor: UUID, click: UUID)?
     func body(content: Content) -> some View {
         let showing = !deck.editors.isEmpty
         content
@@ -75,13 +107,22 @@ struct SettingsPalette: ViewModifier {
                 if showing {
                     GeometryReader { geo in
                         ZStack {
-                            Color.black.opacity(0.2).contentShape(Rectangle())
-                                .gesture(WindowDragGesture()).accessibilityHidden(true)
+                            if let target = deck.editors.last?.id {
+                                SettingsBackdrop {
+                                    guard deck.editors.last?.id == target else { return }
+                                    outside = (target, UUID())
+                                }
+                                .id(target)
+                                .background(Color.black.opacity(0.2))
+                                .accessibilityHidden(true)
+                            }
                             ForEach(deck.editors) { editor in
                                 let top = deck.editors.last?.id == editor.id
                                 editor.view
                                     .environment(\.paletteSize, geo.size)
                                     .environment(\.currentEditorID, editor.id)
+                                    .environment(\.settingsOutsideClick, outside?.editor == editor.id ? outside?.click : nil)
+                                    .contentShape(Rectangle())
                                     .background(.background, in: RoundedRectangle(cornerRadius: 15))
                                     .clipShape(RoundedRectangle(cornerRadius: 15))
                                     .overlay(RoundedRectangle(cornerRadius: 15).stroke(.primary.opacity(0.12)))
@@ -100,31 +141,77 @@ struct SettingsPalette: ViewModifier {
     }
 }
 
-private struct SettingsDialog: ViewModifier {
+// Keep the exit and any Done action reachable at the bottom of a long form.
+// Both exits use the editor’s own save policy and preserve its parent draft.
+private struct SettingsDialog<Actions: View>: ViewModifier {
     let width: CGFloat
-    @State private var measuredHeight: CGFloat?
+    let title: String
+    let symbol: String
+    let closeID: String
+    let needsDiscard: Bool
+    let beforeClose: () -> Void
+    let actions: Actions
+    @DismissSettings private var dismiss
+    @Environment(\.settingsOutsideClick) private var outside
     @Environment(\.paletteSize) private var palette
+    @State private var measuredHeight: CGFloat?
+    @State private var confirming = false
+
+    private func requestClose() {
+        if needsDiscard { confirming = true }
+        else { beforeClose(); dismiss() }
+    }
+
     func body(content: Content) -> some View {
         let size = palette ?? NSScreen.main?.visibleFrame.size ?? CGSize(width: 900, height: 700)
-        let bounds = SettingsDialogBounds(screen: size, idealWidth: width, contentHeight: measuredHeight ?? 320)
-        ScrollView([.vertical, .horizontal]) {
-            content
-                .environment(\.inSettingsDialog, true)
-                .frame(minWidth: bounds.width, idealWidth: bounds.width, maxWidth: bounds.width, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { value in
-                    if value > 0 { measuredHeight = value }
-                }
+        let header: CGFloat = 54
+        let bounds = SettingsDialogBounds(screen: size, idealWidth: width, contentHeight: (measuredHeight ?? 320) + header)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                HChatSectionTitle(title: title, symbol: symbol).lineLimit(1)
+                Spacer(minLength: 0)
+                actions.fixedSize()
+                Button("Close", systemImage: "xmark", action: requestClose)
+                    .labelStyle(.iconOnly).fixedSize().keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier(closeID)
+                    .accessibilityLabel("Close " + title)
+                    .help(needsDiscard ? "Close and check whether to discard your changes." : "Close these settings.")
+            }
+            .padding(.horizontal, 16)
+            .frame(height: header)
+            .overlay(alignment: .bottom) { Divider() }
+            ScrollView([.vertical, .horizontal]) {
+                content
+                    .environment(\.inSettingsDialog, true)
+                    .frame(width: bounds.width, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { value in
+                        if value > 0 { measuredHeight = value }
+                    }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("settingsDialog")
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: bounds.width, height: bounds.height)
-        .accessibilityIdentifier("settingsDialog")
         .hchatSheet()
+        .onChange(of: outside) { _, click in if click != nil { requestClose() } }
+        .alert("Discard changes?", isPresented: $confirming) {
+            Button("Keep editing", role: .cancel) {}
+                .help("Return to your changes.")
+            Button("Discard", role: .destructive) { dismiss() }
+                .help("Close without saving your changes.")
+        } message: { Text("Your changes to “\(title)” haven’t been saved.") }
     }
 }
 
 extension View {
-    func settingsDialog(width: CGFloat) -> some View { modifier(SettingsDialog(width: width)) }
+    func settingsDialog<Actions: View>(width: CGFloat, title: String, symbol: String,
+                                       closeID: String = "settingsClose", needsDiscard: Bool = false,
+                                       beforeClose: @escaping () -> Void = {},
+                                       @ViewBuilder actions: () -> Actions = { EmptyView() }) -> some View {
+        modifier(SettingsDialog(width: width, title: title, symbol: symbol, closeID: closeID,
+                                needsDiscard: needsDiscard, beforeClose: beforeClose, actions: actions()))
+    }
     func settingsSheet<Editor: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Editor) -> some View {
         modifier(SettingsPresenter(selection: Binding<Bool?>(get: { isPresented.wrappedValue ? true : nil },
                                                                set: { isPresented.wrappedValue = $0 == true }), close: {
@@ -147,18 +234,9 @@ struct AppOptionsDialog<Content: View>: View {
     let title: String
     let symbol: String
     @ViewBuilder let content: () -> Content
-    @DismissSettings private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                HChatSectionTitle(title: title, symbol: symbol)
-                Spacer()
-                Button("Done", systemImage: "checkmark") { dismiss() }.keyboardShortcut(.cancelAction)
-                    .help("Close these settings.")
-            }
-            content()
-        }
-        .padding(20).settingsDialog(width: 480)
+        VStack(alignment: .leading, spacing: 12) { content() }
+            .padding(20).settingsDialog(width: 480, title: title, symbol: symbol)
     }
 }
