@@ -229,6 +229,34 @@ import XCTest
         }
         await model.notificationReplies.shutdown()
     }
+    func testCodexEchoSkippedBeforeEffectsAndNeverReplayed() async throws {
+        let key = CodexCommandEcho.preference
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        for filtering in [true, false] {
+            let effects = Effects(), model = try model(effects, timing: true)
+            model.ignoreCodexCommands = filtering
+            let now = Diagnostics.now
+            let spans: [SpeechOccurrenceTimings.Span] = [("pause",1,1.1),("music",1.1,1.2)]
+            XCTAssertTrue(model.commandFixtureFrame("Pause music", reset: true, timings: spans,
+                capturedAt: now, inputAudioTime: 1.2, liveDeadline: now + 3))
+            effects.playback.reply(false)
+            model.commandEcho.follow("test")
+            try CodexCommandEchoTests.feed(model.commandEcho, end: now + 0.2)
+            model.commandFixtureQuiet(seconds: 0.30, capturedAt: now, inputTime: 1.5, deadline: now + 3)
+            XCTAssertEqual(effects.mediaPairs, filtering ? 0 : 1)
+            if filtering {
+                XCTAssertTrue(model.lastCommandMessage?.contains("Ignored because Codex was speaking") == true)
+                XCTAssertTrue(timingRuns(model).contains(where: \.skipped))
+                XCTAssertTrue(effects.cues.isEmpty)
+            }
+            model.ignoreCodexCommands = false
+            model.commandFixtureQuiet(seconds: 0.5, capturedAt: now, inputTime: 2, deadline: now + 3)
+            XCTAssertEqual(effects.mediaPairs, filtering ? 0 : 1)
+            await model.notificationReplies.shutdown()
+        }
+    }
+
     func testSentenceTimingWaitsForTrailingGapAndRunsOneOccurrence() async throws {
         let effects = Effects(), model = try model(effects, timing: true), now = Diagnostics.now
         let spans: [SpeechOccurrenceTimings.Span] = [("pause",1,1.1),("music",1.1,1.2)]
@@ -441,6 +469,7 @@ import XCTest
         let after = model.commandInventory(settingsRevision: "fixture")
         let row = try XCTUnwrap(after.rows.first { $0.id == MicLightAction.key })
         XCTAssertEqual(row.phrases.map(\.text), MicLightAction.switches.map(\.words))
+        XCTAssertEqual(Set(row.beforeAndAfterPhrases ?? []), Set(MicLightAction.session.map(\.words)))
         let forms = Set(row.phrases.map { $0.text.lowercased() })
         XCTAssertEqual(forms.count, row.phrases.count, "No duplicate spoken owners")
         for name in ["lights action", "mic light", "light cue"] {
@@ -773,6 +802,10 @@ import XCTest
         for (phrase, gap, playing, wanted) in [
             ("um sorry set lights action microphone on okay okay", 0.03, false, nil as MicLightAction.Target?),
             ("um sorry set lights action microphone on okay okay", 0.35, false, .source(.mic, true)),
+            ("on or stop lights action", 0.03, true, nil),
+            ("say lights action pause", 0.03, false, nil),
+            ("say resume lights action", 0.03, true, nil),
+            ("lights action pause music", 0.03, true, .source(.music, false)),
             ("turn off lights action music", 0.03, true, .source(.music, false)),
             ("turn off lights action ai voice", 0.03, false, .source(.replies, false))
         ] {
@@ -870,11 +903,13 @@ import XCTest
                     }
                     let now = Diagnostics.now
                     runs.removeAll()
+                    selections.removeAll()
                     XCTAssertTrue(model.commandFixtureFrame(speech, reset: true, timings: spans, capturedAt: now,
                         inputAudioTime: 1.42, liveDeadline: now + 3, nativeCustomGrouping: true, audioTime: 1.42))
                     XCTAssertTrue(runs.isEmpty)
                     await model.commandFixtureEndingTask?.value
                     XCTAssertEqual(runs, [MicLightAction.key], speech)
+                    XCTAssertEqual(selections, [action.target], speech)
                 }
             }
             let alternateTranscriptions: [MicLightAction] = [

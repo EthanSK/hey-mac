@@ -77,7 +77,7 @@ final class VideoSpeechReference: @unchecked Sendable {
     }
     // Only a process-specific tap has a consumer for this stream. Consume
     // complete, new blocks once so stale history cannot renew a pause. — GPT-6.3 Astra
-    func takeReply() -> (left: [Float], right: [Float], gap: Bool)? {
+    func takeReply() -> VideoReplyFrame? {
         lock.lock()
         defer { lock.unlock() }
         guard count > 0, ProcessInfo.processInfo.systemUptime - last < 0.15 else { return nil }
@@ -88,7 +88,7 @@ final class VideoSpeechReference: @unchecked Sendable {
             return Array(channel[start...]) + channel[..<index]
         }
         defer { count = 0; discontinuous = false }
-        return (slice(left), slice(right), discontinuous || count > size)
+        return VideoReplyFrame(left: slice(left), right: slice(right), gap: discontinuous || count > size, end: last)
     }
 
     func snapshot(finishingTurn: Bool = false, covering capture: Double? = nil)

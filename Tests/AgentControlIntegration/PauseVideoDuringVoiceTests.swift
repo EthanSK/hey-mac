@@ -68,7 +68,43 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
     private actor ReplySource: VideoReplyReading {
         var current = VideoReplyObservation.quiet
         func set(_ value: VideoReplyObservation) { current = value }
-        func read(quietMilliseconds: Int) -> VideoReplyObservation { current }
+        func sample(quietMilliseconds: Int, detectSpeech: Bool) -> (VideoReplyObservation, VideoReplyFrame?) {
+            (current, VideoReplyFrame(left: [0.1], right: [0], gap: false, end: 15))
+        }
+    }
+
+    @MainActor func testCommandFilterSharesReplyAudioWithoutStartingVideoActions() async throws {
+        let bridge = Bridge(), listener = SpeechListener(diagnostics: nil)
+        let source = ReplySource()
+        await source.set(.speaking)
+        var sessions = 0
+        let video = PauseVideoDuringVoice(bridge: bridge, reference: VideoSpeechReference()) {
+            sessions += 1
+            return source
+        }
+        func follow(_ filter: Bool, _ pause: Bool) {
+            video.follow(listener, listening: true, enabled: false, hasVideoCommand: pause,
+                         reduce: true, replyCall: pause ? "test" : nil, filterCall: filter ? "test" : nil)
+        }
+        follow(false, false)
+        XCTAssertEqual(sessions, 0)
+        follow(true, false)
+        for _ in 0..<80 where !video.echo.receiving { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(video.echo.receiving)
+        XCTAssertNil(video.monitor.reply)
+        XCTAssertNil(listener.onLiveMicrophone)
+        XCTAssertNotNil(listener.onCommandMicrophone)
+        await source.set(.quiet)
+        follow(true, true)
+        for _ in 0..<80 where video.monitor.reply != .quiet { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(video.monitor.reply, .quiet)
+        follow(true, false)
+        XCTAssertNil(video.monitor.reply)
+        XCTAssertEqual(sessions, 1)
+        follow(false, false)
+        XCTAssertNil(listener.onCommandMicrophone)
+        XCTAssertFalse(video.echo.receiving)
+        XCTAssertNil(video.echo.call)
     }
 
     @MainActor func testIndependentReplySwitchManualPlayAndLossOfCall() async throws {
@@ -432,7 +468,7 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
         let key = PauseVideoDuringVoice.preference
         let reduction = PauseVideoDuringVoice.reductionPreference
         let reply = PauseVideoDuringVoice.repliesPreference, delay = PauseVideoDuringVoice.quietPreference
-        let saved = [key, reduction, reply, delay].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        let saved = [key, reduction, reply, delay, CodexCommandEcho.preference].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defer { for (name, value) in saved { UserDefaults.standard.set(value, forKey: name) } }
         for (name, _) in saved { UserDefaults.standard.removeObject(forKey: name) }
         let model = GateModel(enableSpotifyControl: false)
@@ -444,6 +480,7 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
         XCTAssertTrue(model.pauseVideoDuringVoice)
         XCTAssertTrue(model.reduceMacAudioDuringVoice)
         XCTAssertFalse(model.pauseVideoDuringCodexReplies)
+        XCTAssertFalse(model.ignoreCodexCommands)
         XCTAssertEqual(model.videoResumeQuietMilliseconds, 500)
         for value in [false, true] {
             let read = try await control.handle(request("settings.read"))
@@ -460,7 +497,7 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
             _ = try await control.handle(request("settings." + reduction, ["value": value, "revision": try XCTUnwrap(after["revision"] as? String)]))
             XCTAssertEqual(model.reduceMacAudioDuringVoice, value)
             XCTAssertEqual(GateModel(enableSpotifyControl: false).reduceMacAudioDuringVoice, value)
-            for (setting, requested) in [(reply, !value as Any), (delay, (value ? 350 : 1500) as Any)] {
+            for (setting, requested) in [(reply, !value as Any), (CodexCommandEcho.preference, !value as Any), (delay, (value ? 350 : 1500) as Any)] {
                 let current = try await control.handle(request("settings.read"))
                 let values = try XCTUnwrap(current.result as? [String: Any])
                 _ = try await control.handle(request("settings." + setting, ["value": requested,
@@ -468,6 +505,7 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
             }
             let restored = GateModel(enableSpotifyControl: false)
             XCTAssertEqual(restored.pauseVideoDuringCodexReplies, !value)
+            XCTAssertEqual(restored.ignoreCodexCommands, !value)
             XCTAssertEqual(restored.videoResumeQuietMilliseconds, value ? 350 : 1500)
             XCTAssertEqual(model.pauseVideoDuringVoice, value)
         }

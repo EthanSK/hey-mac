@@ -29,7 +29,7 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .agentFlow: "Dictation requires Agent Flow. Sending to a chat also needs Codex."
+        case .agentFlow: "Dictation requires Agent Flow. Sending to a chat also needs Codex. Add “new chat” to send to a new chat. Otherwise it goes to the chat selected when recording starts."
         case .video: "Video and exact zoom levels require Google Chrome, the Agent Flow Bridge app and its Chrome extension."
         case .codex: "Calls require the Codex app with Voice available."
         case .modelBar: "Changing a Voice chat’s settings requires Codex and Codex Model Bar with Accessibility access."
@@ -220,54 +220,51 @@ extension CommandSection {
 
     static let allBuiltIns = choices.flatMap(\.builtIns)
     var builtIns: [BuiltInCommand] { Self.builtinGroups[id] ?? [] }
+
+    func hiddenCommands(in availability: CommandAvailability) -> [BuiltInCommand] {
+        let hidden = HomeIntegration(rawValue: id) == nil ? availability.disabledIDs : availability.removedIDs
+        return builtIns.filter { hidden.contains($0.id) }
+    }
 }
 
-struct BuiltInCommandMenu: View {
+/// Keep the way back on Home when a hidden command has no gear. — GPT-6.3 Astra
+struct RestoreCommandsMenu: View {
     let section: CommandSection
     let model: GateModel
     let availability: CommandAvailability
     let reveal: () -> Void
-    private func action(_ item: BuiltInCommand, restore: Bool) -> some View {
-        Button {
-            model.setBuiltIn(item, enabled: restore)
-            if restore { reveal() }
-        } label: {
-            Label(item.title, systemImage: restore ? "arrow.uturn.backward" : "minus.circle")
-        }
-        .accessibilityIdentifier((restore ? "restore." : "remove.") + item.id)
-        .help(restore ? "Listen for this command again with its saved phrases and settings." : "Stop listening for this command. You can restore it here.")
-    }
-
     var body: some View {
-        let hidden = HomeIntegration(rawValue: section.id) == nil ? availability.disabledIDs : availability.removedIDs
-        let removed = section.builtIns.filter { hidden.contains($0.id) }
-        let active = section.builtIns.filter { !hidden.contains($0.id) }
-        let title = removed.isEmpty ? "Manage built-in commands" : "Restore commands (\(removed.count))"
-        Menu {
-            if !removed.isEmpty {
+        let removed = section.hiddenCommands(in: availability)
+        if !removed.isEmpty {
+            Menu {
                 SwiftUI.Section("Restore command") {
-                    ForEach(removed) { item in action(item, restore: true) }
+                    ForEach(removed) { item in
+                        Button {
+                            model.setBuiltIn(item, enabled: true)
+                            reveal()
+                        } label: {
+                            Label(item.title, systemImage: "arrow.uturn.backward")
+                        }
+                        .accessibilityIdentifier("restore." + item.id)
+                        .help("Restore this command with its saved phrases and settings.")
+                    }
                 }
+            } label: {
+                Image(systemName: "arrow.uturn.backward.circle")
+                    .font(.system(size: 15)).frame(width: 24, height: 24).contentShape(Rectangle())
             }
-            if !active.isEmpty {
-                SwiftUI.Section("Remove command") {
-                    ForEach(active) { item in action(item, restore: false) }
-                }
-            }
-        } label: {
-            Image(systemName: removed.isEmpty ? "ellipsis.circle" : "arrow.uturn.backward.circle")
-                .font(.system(size: 15)).frame(width: 24, height: 24).contentShape(Rectangle())
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Restore commands in this group with their saved phrases and settings.")
+            .accessibilityLabel("Restore commands in " + section.title)
+            .accessibilityIdentifier("builtIns." + section.id)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(removed.isEmpty ? "Remove built-in commands from this group. Your settings are kept." : "Restore or remove built-in commands in this group.")
-        .accessibilityLabel(title + " in " + section.title)
-        .accessibilityIdentifier("builtIns." + section.id)
     }
 }
 
 struct ExtensionGroup<Label: View, Controls: View, Content: View>: View {
     let section: CommandSection
     var manager: GateModel? = nil
+    var information: String? = nil
     @Environment(\.customCommandContext) private var custom
     @ViewBuilder let label: () -> Label
     @ViewBuilder let controls: () -> Controls
@@ -295,8 +292,9 @@ struct ExtensionGroup<Label: View, Controls: View, Content: View>: View {
                 .accessibilityIdentifier("disclosure." + section.id)
                 .help(expanded ? "Hide this group without turning anything off." : "Show the commands and settings in this group.")
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                if let information { CommandInfoButton(title: section.title, detail: information) }
                 if let manager, !section.builtIns.isEmpty {
-                    BuiltInCommandMenu(section: section, model: manager, availability: manager.commandAvailability) {
+                    RestoreCommandsMenu(section: section, model: manager, availability: manager.commandAvailability) {
                         expanded = true
                     }
                 }
@@ -347,21 +345,28 @@ struct VideoSpeechSetting: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Toggle("Pause video while speaking", isOn: $model.pauseVideoDuringVoice)
-                .toggleStyle(.checkbox)
-                .disabled(disabled && !model.pauseVideoDuringVoice)
-                .accessibilityIdentifier("pauseVideoDuringVoice")
-                .help(disabled ? "Turn on a video command first." : "Pause a Chrome video when the command microphone picks up nearby speech.")
-            Text(disabled ? "Turn on a video command in Agent Flow Bridge to use this." :
-                 "Uses the command microphone while Hey Mac is listening. No Voice call is needed.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Pause video while Codex speaks", isOn: $model.pauseVideoDuringCodexReplies)
-                .toggleStyle(.checkbox)
-                .disabled(disabled && !model.pauseVideoDuringCodexReplies)
-                .accessibilityIdentifier("pauseVideoDuringCodexReplies")
-                .help(disabled && !model.pauseVideoDuringCodexReplies
-                      ? "Turn on a video command in Agent Flow Bridge first."
-                      : "Pause a Chrome video during spoken replies in a Codex Voice call. This works with the microphone option off.")
+            HStack(spacing: 6) {
+                Toggle("Pause video while speaking", isOn: $model.pauseVideoDuringVoice)
+                    .toggleStyle(.checkbox)
+                    .disabled(disabled && !model.pauseVideoDuringVoice)
+                    .accessibilityIdentifier("pauseVideoDuringVoice")
+                    .help(disabled ? "Turn on a video command first." : "Pause a Chrome video when the command microphone picks up nearby speech.")
+                CommandInfoButton(title: "Pause video while speaking", detail: "Uses the command microphone while Hey Mac is listening. No Voice call is needed.")
+            }
+            if disabled {
+                Text("Turn on a video command in Agent Flow Bridge to use this.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Toggle("Pause video while Codex speaks", isOn: $model.pauseVideoDuringCodexReplies)
+                    .toggleStyle(.checkbox)
+                    .disabled(disabled && !model.pauseVideoDuringCodexReplies)
+                    .accessibilityIdentifier("pauseVideoDuringCodexReplies")
+                    .help(disabled && !model.pauseVideoDuringCodexReplies
+                          ? "Turn on a video command in Agent Flow Bridge first."
+                          : "Pause a Chrome video during spoken replies in a Codex Voice call. This works with the microphone option off.")
+                CommandInfoButton(title: "Pause video while Codex speaks", detail: "Pause a Chrome video during spoken replies in a Codex Voice call. With both options on, the video waits for you and Codex to finish speaking.")
+            }
             if model.pauseVideoDuringCodexReplies && !disabled {
                 VideoReplyStatus(monitor: model.videoMonitor)
             }
@@ -371,8 +376,6 @@ struct VideoSpeechSetting: View {
                 }
                 .accessibilityIdentifier("videoResumeQuietMilliseconds")
                 .help("Wait for a gap in speech before resuming the same video. 500 ms is half a second.")
-                Text("With both options on, the video waits for you and Codex to finish speaking.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 VideoReductionSetting(model: model)
             }
             HStack {
@@ -420,14 +423,14 @@ private struct IntegrationRow: View, Equatable {
     var body: some View {
         let commands = group.commands.filter { !availability.removedIDs.contains($0.id) }
         let count = commands.filter(availability.isEnabled).count
-        let summary = count > 0 && count < commands.count ? "\(count) of \(commands.count) commands on. " : ""
-        ExtensionGroup(section: group.section, manager: model) {
-            ExtensionLabel(symbol: group.symbol, title: group.title, detail: summary + group.detail)
+        let summary = count > 0 && count < commands.count ? "\(count) of \(commands.count) commands on" : ""
+        ExtensionGroup(section: group.section, manager: model, information: group.detail) {
+            ExtensionLabel(symbol: group.symbol, title: group.title, detail: summary)
         } controls: {
             Toggle(group.title, isOn: Binding(get: { count > 0 }, set: { model.setIntegration(group, enabled: $0) }))
                 .labelsHidden().toggleStyle(.switch)
                 .disabled(commands.isEmpty)
-                .help(commands.isEmpty ? "Restore a command from this group’s menu first." : "Turn this group on or off. Removed commands stay removed.")
+                .help(commands.isEmpty ? "Use the return arrow to restore a command first." : "Turn this group on or off. Removed commands stay removed.")
                 .accessibilityIdentifier("extension." + group.id)
         } content: {
             if group == .audio {
@@ -441,10 +444,6 @@ private struct IntegrationRow: View, Equatable {
             } else {
                 fields.equatable()
                 if group == .modelBar { VoiceStartupSettingsRow(model: model) }
-                if group == .agentFlow {
-                    Text("Add “new chat” to send your dictation to a new Codex chat. Otherwise it goes to the chat selected when recording starts.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
                 if group == .video {
                     VideoSpeechSetting(model: model, disabled: count == 0)
                     BridgeConnection(model: model, availability: availability, bridge: model.videoBridge)
@@ -479,9 +478,9 @@ private struct LightingCommands: View {
     let model: GateModel
     let actions: [MicLightAction]
     var body: some View {
-        ExtensionGroup(section: .lighting, manager: model) {
-            ExtensionLabel(symbol: "lightbulb.2", title: CommandSection.lighting.title,
-                detail: "Say “Open Lights Action” to show the app. The built-in microphone light needs a Philips Hue Bridge, lights and Node.js.")
+        ExtensionGroup(section: .lighting, manager: model,
+            information: "Say “Open Lights Action” to show the app. The built-in microphone light needs a Philips Hue Bridge, lights and Node.js.") {
+            ExtensionLabel(symbol: "lightbulb.2", title: CommandSection.lighting.title)
         } controls: {
             EmptyView()
         } content: {
@@ -491,6 +490,7 @@ private struct LightingCommands: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("Light commands").fontWeight(.semibold)
+                    CommandInfoButton(title: "Light commands", detail: "Light commands share this flash colour. Choose the colour for any other command beside its name.")
                     Spacer()
                     CommandColourBadge(.micLight, title: "Light commands")
                     CommandSettingsButton(title: "Light commands") { showSounds = true }
@@ -504,8 +504,6 @@ private struct LightingCommands: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("lightCommandPhrases")
                 }
-                Text("Light commands share this flash colour. Choose the colour for any other command beside its name.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -516,7 +514,7 @@ private struct LightingCommands: View {
 }
 
 struct LightCommandSounds: View {
-    let model: GateModel
+    @ObservedObject var model: GateModel
 
     var body: some View {
         AppOptionsDialog(title: "Light commands", symbol: "speaker.wave.2") {
@@ -527,7 +525,8 @@ struct LightCommandSounds: View {
                             .accessibilityHidden(true)
                         CommandSoundPicker(control: row.command.cue.rawValue, title: row.title,
                                            defaultCue: row.command.cue, preview: model.previewSound)
-                            .labelsHidden().frame(minWidth: 162)
+                            .labelsHidden().frame(minWidth: 155)
+                        BuiltInCommandButton(model: model, item: .init(id: row.id, title: row.title), compact: true)
                     }
                 }
             }
@@ -543,13 +542,12 @@ private struct CommandLightRow: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 ExtensionLabel(symbol: "lightbulb.max", title: "Command flash")
+                CommandInfoButton(title: "Command flash", detail: "Lights that are already on flash when Last command says Sent or Confirmed. Sent means Hey Mac couldn’t verify the result.")
                 Toggle("Command flash", isOn: $model.commandLightPulse)
                     .toggleStyle(.switch).labelsHidden()
                     .accessibilityIdentifier("commandLightPulse")
                     .help("Flash the command’s colour when Hey Mac sends or confirms it.")
             }
-            Text("Lights that are already on flash when Last command says Sent or Confirmed. Sent means Hey Mac couldn’t verify the result.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.commandLightPulse, let detail = bridge.commandFlashDetail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("commandLightPulseStatus")

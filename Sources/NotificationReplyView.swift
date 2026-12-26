@@ -114,8 +114,9 @@ struct NotificationReplySettingsSection: View {
     var body: some View {
         Group {
             if onHome {
-                ExtensionGroup(section: .notifications, manager: manager) {
-                    ExtensionLabel(symbol: "bubble.left", title: CommandSection.notifications.title, detail: "Requires Agent Bridge and spoken Codex notifications. Connect power and an external display and turn on listening.")
+                ExtensionGroup(section: .notifications, manager: manager,
+                    information: "Requires Agent Bridge and spoken Codex notifications. Connect power and an external display and turn on listening.") {
+                    ExtensionLabel(symbol: "bubble.left", title: CommandSection.notifications.title)
                 } controls: {
                     Toggle("Notification replies", isOn: $settings.enabled).labelsHidden().toggleStyle(.switch)
                         .accessibilityIdentifier("extension.notifications")
@@ -147,7 +148,7 @@ struct NotificationReplySettingsSection: View {
             NotificationReplyControlEditor(control: control, commandSeconds: settings.limits.commandSeconds,
                 dictionary: dictionary(control), listed: spellings.listed, unused: spellings.unused, similar: similar,
                 validate: { spellingConflict($0, control: control) }, preview: preview,
-                rejectionWords: rejectionWords?(control), rejectionLoadValid: rejectionLoadValid)
+                rejectionWords: rejectionWords?(control), rejectionLoadValid: rejectionLoadValid, manager: manager)
         }
     }
     private func row(_ control: NotificationReplyControl) -> some View {
@@ -208,6 +209,7 @@ struct NotificationReplyControlEditor: View {
     let preview: ((FeedbackSounds.Preview) -> Void)?
     var rejectionWords: Binding<CommandRejectionWords.Entry>? = nil
     var rejectionLoadValid = true
+    var manager: GateModel? = nil
     @State private var showingDictionary = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -224,6 +226,9 @@ struct NotificationReplyControlEditor: View {
             CommandSoundPicker(control: control.feedbackCommand.rawValue, title: "Sound",
                 defaultCue: control.feedbackCommand.cue, preview: preview)
             if let rejectionWords { CommandRejectionWordsEditor(entry: rejectionWords, isValid: rejectionLoadValid) }
+            if let manager {
+                BuiltInCommandButton(model: manager, item: .init(id: control.spellingKey, title: control.title))
+            }
             Spacer(minLength: 0)
         }
         .padding(20).settingsDialog(width: 460, title: control.title, symbol: "bubble.left.fill",

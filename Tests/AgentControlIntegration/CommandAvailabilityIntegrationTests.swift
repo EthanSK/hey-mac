@@ -336,7 +336,9 @@ import SwiftUI
         for section in CommandSection.choices where section != .custom {
             XCTAssertFalse(section.builtIns.isEmpty, section.title)
             for item in section.builtIns {
+                XCTAssertTrue(section.hiddenCommands(in: model.commandAvailability).isEmpty)
                 model.setBuiltIn(item, enabled: false)
+                XCTAssertEqual(section.hiddenCommands(in: model.commandAvailability).map(\.id), [item.id])
                 XCTAssertTrue(CommandAvailability.load().removedIDs.contains(item.id))
                 XCTAssertTrue(model.commandAvailability.disabledIDs.contains(item.id))
                 if let group = HomeIntegration(rawValue: section.id) {
@@ -351,6 +353,7 @@ import SwiftUI
                     for slot in home.slots { XCTAssertTrue(model.patterns(for: slot).isEmpty, item.title) }
                 }
                 model.setBuiltIn(item, enabled: true)
+                XCTAssertTrue(section.hiddenCommands(in: model.commandAvailability).isEmpty)
                 XCTAssertEqual(CommandAvailability.load(), .init())
                 XCTAssertEqual(before, model.phraseConfiguration)
                 XCTAssertEqual(spellings, model.phraseDictionaries)

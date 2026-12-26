@@ -38,8 +38,14 @@ struct CommandEnding {
     var enabled = Set<String>()
     var bothGaps = Set<String>()
     var protectSpeak = false
+    // Only whole-app lighting commands need the extra pause. Keep explicit
+    // sources and other commands on their chosen timing. — GPT-6.3 Astra
+    var protectedPhrases: [String: Set<[String]>] = [:]
     private func needsStart(_ candidate: CommandTimingCandidate) -> Bool {
         if bothGaps.contains(candidate.key) { return true }
+        if let protected = protectedPhrases[candidate.key],
+           candidate.range.lowerBound >= 0, candidate.range.upperBound <= words.count,
+           protected.contains(Array(words[candidate.range])) { return true }
         guard protectSpeak, candidate.key == PhraseSlot.unsilencePhrase.rawValue,
               candidate.range.lowerBound >= 0, candidate.range.upperBound <= words.count else { return false }
         return PhrasePattern.isSpeak(words[candidate.range])

@@ -789,6 +789,7 @@ private extension SpokenCommandJournal.Phase {
     enum CommandSkipReason: String {
         /// The freshness deadline for the measured spoken words had passed at admission.
         case admissionExpired
+        case codexEcho
         /// RepeatedCommands.begin reported the supplied repeat count as invalid (outside 1–100).
         case invalidRepeatCount
         case rejectionWord
@@ -797,6 +798,7 @@ private extension SpokenCommandJournal.Phase {
         var clause: String {
             switch self {
             case .admissionExpired: return "it came too late"
+            case .codexEcho: return "Codex was speaking"
             case .invalidRepeatCount: return "the repeat count wasn’t 1 to 100"
             case .rejectionWord: return "an adjacent rejection word is configured for this command"
             case .voiceUnknown: return "Hey Mac couldn’t identify the Voice call"
@@ -1020,7 +1022,9 @@ private extension SpokenCommandJournal.Phase {
         displayedSkipRoot = root
         let title = occurrence.displayName ?? customCommandNames[root]
             ?? PhraseSlot(rawValue: occurrence.owner)?.settingsTitle ?? commandTitle(occurrence.action)
-        lastCommandMessage = "Heard \(title), but didn’t run because \(clause ?? reason.clause)."
+        lastCommandMessage = reason == .codexEcho
+            ? "\(title) · Ignored because Codex was speaking"
+            : "Heard \(title), but didn’t run because \(clause ?? reason.clause)."
         lastCommandDetail = nil
         spotifyPermissionReceiptID = nil
     }
@@ -1325,6 +1329,25 @@ private extension SpokenCommandJournal.Phase {
         default: return 0
         }
     }
+    // Refuse a matching recording before cues, lights, repeats, scripts or a
+    // receipt can start. Keep the rejection across revisions of these words,
+    // even if the reference later expires or the user turns filtering off. — GPT-6.3 Astra
+    private func ignoresCodex(_ action: String, range: Range<Int>, cue: CommandStartCue? = nil,
+                              displayName: String? = nil) -> Bool {
+        let key = CodexCommandEcho.preference
+        if commandContext.rejected(range, key: key) { return true }
+        guard ignoreCodexCommands, commandEcho.matches(commandContext.audioRange(range)) else { return false }
+        if commandContext.reject(range, key: key) {
+            commandContext.claim(range, action: action)
+            let id = UUID()
+            let owner = action == "app" ? PhraseSlot.openAppPhrase.rawValue : action
+            registerCommandOccurrence(id, action: owner, logical: range, cue: cue, displayName: displayName)
+            publishCommandSkip(id, reason: .codexEcho)
+            Diagnostics.shared.record("command.ignored", info: ["reason": "codex_echo", "action": action])
+        }
+        return true
+    }
+
     // Use the accepted words' audio time, even when an ASR revision arrives after Voice's handoff.
     // Every speech action supplies its normal replay route here. New actions cannot opt out
     // accidentally: the callback is required, while the user's per-command toggle defaults on. — GPT-6.1 Sol
@@ -1358,8 +1381,10 @@ private extension SpokenCommandJournal.Phase {
         let frozenEnd = combinedChat || requiresMeasuredTime || range.upperBound <= commandContext.prefixCount ? measuredEnd : nil
         let freshRange = commandContext.currentRange(range)
         guard frozenEnd != nil || !freshRange.isEmpty else { return nil }
-        commandContext.claim(range, action: action)
         let command = repetitionKey(action)
+        if !commandAvailability.disabledIDs.contains(command),
+           ignoresCodex(action, range: range, cue: cue, displayName: displayName) { return nil }
+        commandContext.claim(range, action: action)
         guard !commandAvailability.disabledIDs.contains(command) else { return nil }
         // Showing what was heard is independent of dispatch: failed or already-covered
         // commands still need visible feedback. Repeated runs reuse their receipt. — GPT-6.1 Sol
@@ -1993,6 +2018,9 @@ private extension SpokenCommandJournal.Phase {
     private var appActionMatches: [NamedAppAction] = []
     private var lightDetector = StandaloneWake()
     private(set) var lightActions: [MicLightAction] = []
+    var protectLightSession: Bool {
+        commandTimingEnabled && commandTiming.mode(for: MicLightAction.key) == .inherited
+    }
     // Match full disabled forms as blockers. A removed “Stop Lights Action
     // music” must never become the shorter whole-app Stop command.
     private var matchedLightActions: [MicLightAction] = []
@@ -2262,6 +2290,13 @@ private extension SpokenCommandJournal.Phase {
         didSet { UserDefaults.standard.set(rewindVideoSeconds, forKey: VideoCommand.rewindSecondsPreference) }
     }
     private let videoSpeech = PauseVideoDuringVoice()
+    var commandEcho: CodexCommandEcho { videoSpeech.echo }
+    @Published var ignoreCodexCommands = UserDefaults.standard.bool(forKey: CodexCommandEcho.preference) {
+        didSet {
+            UserDefaults.standard.set(ignoreCodexCommands, forKey: CodexCommandEcho.preference)
+            updateVideoSpeech()
+        }
+    }
     @Published private(set) var nearbyVoiceDetected = false
     // “Pause video while speaking” starts on and remembers an explicit opt-out. — GPT-6.3 Astra
     @Published var pauseVideoDuringVoice = UserDefaults.standard.object(forKey: PauseVideoDuringVoice.preference) as? Bool ?? true {
@@ -2306,7 +2341,8 @@ private extension SpokenCommandJournal.Phase {
                            reduce: reduceMacAudioDuringVoice,
                            replyCall: pauseVideoDuringCodexReplies && !quitting ? videoReplyGate.callIdentifier : nil,
                            uncertainCall: pauseVideoDuringCodexReplies && !quitting && videoCallUncertain,
-                           quietMilliseconds: videoResumeQuietMilliseconds)
+                           quietMilliseconds: videoResumeQuietMilliseconds,
+                           filterCall: ignoreCodexCommands ? videoReplyGate.callIdentifier : nil)
     }
 
     @Published var restoreVideoMusicState = VideoMusicResumeContext.enabled() {
@@ -4011,6 +4047,14 @@ private extension SpokenCommandJournal.Phase {
         }
         listener.onText = { [weak self] text, timings in self?.heard(text, timings: timings) }
         notificationReplies.currentReadiness = { [weak self] in self?.notificationReplyReadiness(requiresListening: true) ?? .desktopUnavailable }
+        notificationReplies.ignoreEcho = { [weak self] control, audio in
+            guard let self, self.ignoreCodexCommands, self.commandEcho.matches(audio) else { return false }
+            self.noteLastCommandTakeover(nil)
+            self.latestCommandID = nil
+            self.lastCommandMessage = "\(control.title) · Ignored because Codex was speaking"
+            self.lastCommandDetail = nil
+            return true
+        }
         notificationReplies.sentenceTrial = { [weak self] key, match, document, range, audio in
             self?.sentenceTrials.observe(key, match: match, document: document, range: range, audio: audio)
         }
@@ -7109,6 +7153,9 @@ private extension SpokenCommandJournal.Phase {
         var ending = commandSequence.ending
         ending.bothGaps = currentTiming.both
         ending.protectSpeak = commandTiming.protectsSpeak(enabled: commandTimingEnabled)
+        if !lightActions.isEmpty, protectLightSession {
+            ending.protectedPhrases[MicLightAction.key] = MicLightAction.sessionWords
+        }
         ending.utteranceStarts = commandContext.sentenceBeginnings
         ending.sentenceBreaks = sentenceBreaks
         ending.finalized = commandContext.finalized
@@ -8152,6 +8199,7 @@ private extension SpokenCommandJournal.Phase {
             let wakeRange = occurrence.words
             guard commandContext.permitsNewOccurrence(in: wakeRange),
                   !commandContext.claimedAcrossCommandOwner(wakeRange, action: PhraseSlot.wakePhrase.rawValue) else { continue }
+            if busy && ignoresCodex(PhraseSlot.wakePhrase.rawValue, range: wakeRange) { continue }
             Diagnostics.shared.record("phrase.wake.detected", info: ["contextChecked": "true", "busy": String(busy)])
             if busy, let opening = voiceStartContext {
                 commandContext.claim(wakeRange, action: PhraseSlot.wakePhrase.rawValue)

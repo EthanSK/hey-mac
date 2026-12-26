@@ -1337,6 +1337,7 @@ private struct MicrophonePriorityPreviewApp: App {
 // One saved editor for speaker command prefixes and destination names. Editing the draft does
 // not reset live recognition until Save, and choosing a device never changes the current route.
 struct SpeakerOutputEditor: View {
+    private let manager: GateModel?
     @DismissSettings private var dismiss
     @State private var draft: SpeakerOutputSettings
     @State private var devices: [String] = []
@@ -1383,7 +1384,7 @@ struct SpeakerOutputEditor: View {
     private var problem: String? { validation.problem }
     @State private var loadingDevices = true
     @State private var hasReconnectHelper = true // Former hasOutputHelper; connected routing is now bundled.
-    init(initial: SpeakerOutputSettings, otherPatterns: [PhrasePattern], literalPhrases: [String] = [], initialEnabled: Bool = true,
+    init(initial: SpeakerOutputSettings, manager: GateModel? = nil, otherPatterns: [PhrasePattern], literalPhrases: [String] = [], initialEnabled: Bool = true,
          saveEnabled: @escaping (Bool) -> Void = { _ in }, initialPlurals: Bool? = nil, pluralsEnabled: Bool = true, savePlurals: @escaping (Bool?) -> Void = { _ in },
          initialTiming: CommandTimingSettings.Mode = .inherited, timingEnabled: Bool = CommandTimingSettings.defaultEnabled,
          timingValid: Bool = true,
@@ -1391,6 +1392,7 @@ struct SpeakerOutputEditor: View {
          initialRejection: CommandRejectionWords.Entry = .init(), rejectionLoadValid: Bool = true,
          saveRejection: @escaping (CommandRejectionWords.Entry) -> Void = { _ in },
          preview: ((FeedbackSounds.Preview) -> Void)? = nil, save: @escaping (SpeakerOutputSettings) -> Bool) {
+        self.manager = manager
         _draft = State(initialValue: initial); self.otherPatterns = otherPatterns; self.literalPhrases = literalPhrases; self.preview = preview; self.save = save
         self.initial = initial; self.saveEnabled = saveEnabled; self.savePlurals = savePlurals
         self.initialTiming = initialTiming; self.timingEnabled = timingEnabled; self.saveTiming = saveTiming
@@ -1449,7 +1451,14 @@ struct SpeakerOutputEditor: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Say a phrase, then a speaker name, such as “Switch audio to Kitchen”.")
                     .foregroundStyle(.secondary)
-                CommandEnabledToggle(command: .speakerOutput, isOn: $enabledDraft)
+                HStack {
+                    CommandEnabledToggle(command: .speakerOutput, isOn: $enabledDraft)
+                    Spacer()
+                    if let manager {
+                        BuiltInCommandButton(model: manager, item: BuiltInCommand(.speakerOutput),
+                                             hasDraft: enabledDraft != initialEnabled || hasChanges)
+                    }
+                }
                 CommandTimingPicker(mode: $timingDraft, appEnabled: timingEnabled, isValid: timingValid)
                 CommandRejectionWordsEditor(entry: $rejectionDraft, isValid: rejectionLoadValid, validation: { rejectionValid = $0 })
                 RepeatCountToggle(command: RepeatCountToggle.speakerOutput, example: "Switch audio to Kitchen", draft: $repeatDraft)
@@ -2113,12 +2122,16 @@ struct SpotifyVolumeSettings: View {
             Text(ducking.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("spotifyDuckingExplanation")
             Divider()
-            Toggle("Set volume during Voice", isOn: $model.lowerSpotifyDuringChat)
-                .disabled(!canChangeLimit)
-                .accessibilityIdentifier("lowerSpotifyDuringChat")
-                .help(canChangeLimit
-                      ? "Limit Spotify volume during Voice. If it’s already quieter, it stays quieter."
-                      : limitUnavailableReason)
+            HStack(spacing: 6) {
+                Toggle("Set volume during Voice", isOn: $model.lowerSpotifyDuringChat)
+                    .disabled(!canChangeLimit)
+                    .accessibilityIdentifier("lowerSpotifyDuringChat")
+                    .help(canChangeLimit
+                          ? "Limit Spotify volume during Voice. If it’s already quieter, it stays quieter."
+                          : limitUnavailableReason)
+                CommandInfoButton(title: "Set volume during Voice", detail: "A louder starting volume is lowered to this maximum. A quieter starting volume stays lower. Normal uses the volume from before the call. Lower or Lowered uses the maximum. Muting the microphone or silencing Voice restores normal volume. A number is a manual choice that stays after the call.")
+                    .accessibilityIdentifier("spotifyVoiceVolumeExplanation")
+            }
             if ducking.limitSuspended {
                 Text("Call limit inactive · Saved maximum \(model.spotifyVolumeLimit)%")
                     .foregroundStyle(.secondary)
@@ -2134,10 +2147,6 @@ struct SpotifyVolumeSettings: View {
                     Stepper("Maximum Spotify volume during Voice", value: limit, in: 0...100).labelsHidden()
                         .help("Highest Spotify volume during Voice, from 0 to 100.")
                 }
-                Text("This is the maximum Spotify volume during Voice. A louder starting volume is lowered to this number; a quieter starting volume stays lower.")
-                    .foregroundStyle(.secondary).accessibilityIdentifier("spotifyVoiceVolumeExplanation")
-                Text("Normal uses the saved volume from before Voice lowered it. Lower or Lowered uses this maximum. Muting the microphone or silencing Voice restores normal volume. A number is a manual choice that stays after the call.")
-                    .foregroundStyle(.secondary)
             }
             SpotifyVolumeStatus(volume: model.spotifyVolume)
         }
@@ -2150,20 +2159,72 @@ struct SpotifyVolumeSettings: View {
     }
 }
 
-// Settings → Spotify is the only place for this. Another app can't allow itself, so
+/// One section in the existing Integrations list. Keep the same settings
+/// owners as the individual gears and the other host app. — GPT-6.3 Astra
+struct SharedAudioSettings: View {
+    @ObservedObject var model: GateModel
+
+    var body: some View {
+        HChatSectionTitle(title: "Shared audio", symbol: "waveform")
+            .accessibilityIdentifier("sharedAudioHeading")
+        CodexCommandEchoSetting(model: model)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Automatic video pauses").fontWeight(.medium)
+            VideoSpeechSetting(model: model, disabled: !model.hasVideoCommand, showReduction: true)
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Spotify").fontWeight(.medium)
+            SpotifyVolumeSettings(model: model)
+            OtherAppsSpotifySettings(ducking: model.spotifyDucking)
+        }
+    }
+}
+
+struct CodexCommandEchoSetting: View {
+    @ObservedObject var model: GateModel
+    private static let title = "Ignore commands spoken by Codex"
+    private static let detail = "During a Voice call, Hey Mac compares the command microphone with Codex audio. If the words match the sound from your speakers, Last command shows why they were ignored. You can still speak over a reply. Without a match, commands work as usual. Audio stays on this Mac and isn’t saved."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Toggle(Self.title, isOn: $model.ignoreCodexCommands)
+                    .toggleStyle(.checkbox)
+                    .accessibilityIdentifier(CodexCommandEcho.preference)
+                    .help("Ignore commands that match Codex audio picked up by the command microphone.")
+                CommandInfoButton(title: Self.title, detail: Self.detail)
+                    .accessibilityIdentifier("codexCommandEchoInfo")
+            }
+            if model.ignoreCodexCommands {
+                Text(status).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("codexCommandEchoStatus")
+            }
+        }
+    }
+
+    private var status: String {
+        if !model.detectionRunning { return "Waiting for the command microphone" }
+        if model.commandEcho.call == nil { return "Waiting for a Codex Voice call" }
+        return model.commandEcho.receiving ? "Checking commands against Codex audio" : "Waiting for Codex audio"
+    }
+}
+
+// Settings → Integrations is the only place for this. Another app can't allow itself, so
 // each one that asks appears here with a switch for each thing it asked for. — Claude Opus 5.6
 struct OtherAppsSpotifySettings: View {
     @ObservedObject var ducking: SpotifyDucking
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("Let other apps lower Spotify", isOn: Binding(
+            HStack(spacing: 6) {
+                Toggle("Let other apps lower Spotify", isOn: Binding(
                 get: { ducking.appsEnabled }, set: { value in Task { await ducking.setApps(value) } }))
                 .accessibilityIdentifier("otherAppsSpotify")
                 .disabled(!ducking.canEditApps)
                 .help(ducking.canEditApps ? "Let apps you allow dip Spotify for a moment while they play a sound." : ducking.appsExplanation)
-            Text("An app can dip Spotify for a moment while it plays its own sound. Your Spotify volume setting stays the same.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                CommandInfoButton(title: "Let other apps lower Spotify", detail: "An app can dip Spotify for a moment while it plays its own sound. Your Spotify volume setting stays the same.")
+            }
             Text(ducking.appsExplanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("otherAppsSpotifyExplanation")
             ForEach(ducking.appRows) { app in
@@ -2224,9 +2285,13 @@ struct CommandPhrasesView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let first = slots.first, let command = HomeCommand.containing(first) {
                     VStack(alignment: .leading, spacing: 9) {
-                        CommandEnabledToggle(command: command, isOn: Binding(
-                            get: { model.commandAvailability.isEnabled(command) },
-                            set: { model.setCommandEnabled($0, command: command) }))
+                        HStack {
+                            CommandEnabledToggle(command: command, isOn: Binding(
+                                get: { model.commandAvailability.isEnabled(command) },
+                                set: { model.setCommandEnabled($0, command: command) }))
+                            Spacer()
+                            BuiltInCommandButton(model: model, item: BuiltInCommand(command))
+                        }
                         Divider()
                         CommandTimingPicker(mode: Binding(
                             get: { model.commandTiming.mode(for: command.id) },
@@ -2916,8 +2981,9 @@ struct SettingsView: View {
                     Text("About").font(.system(.headline, design: .rounded))
                 }.textCase(nil).hchatRibbon()
             }
-            Section("Automatic video pauses", symbol: "play.rectangle") {
-                VideoSpeechSetting(model: model, disabled: !model.hasVideoCommand, showReduction: true)
+            Section("Integrations", symbol: "puzzlepiece.extension") {
+                VoiceStartupSettingsRow(model: model)
+                SharedAudioSettings(model: model)
             }
             VoiceClaritySettingsSection(clarity: model.voiceClarity)
             Section("Voice chats", symbol: "phone.fill") {
@@ -2926,8 +2992,9 @@ struct SettingsView: View {
                     Toggle("Stop Skydive before a new Voice call", isOn: $model.stopSkydiveBeforeVoice)
                         .accessibilityIdentifier("stopSkydiveBeforeVoice")
                         .help(model.skydiveStopConfigured ? "Stop Skydive before starting a Voice call with the spoken start phrase." : "Add the Stop Skydive custom command to use this setting.")
-                    Text(model.skydiveStopConfigured ? "Only when you say the start phrase." : "The Stop Skydive custom command is missing.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if !model.skydiveStopConfigured {
+                        Text("The Stop Skydive custom command is missing.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Button(settingUltrafast ? "Setting Ultrafast…" : "Set Voice to Ultrafast", systemImage: "bolt") { setUltrafast() }
                     .disabled(model.busy || settingUltrafast).accessibilityIdentifier("setVoiceUltrafast")
@@ -2936,9 +3003,6 @@ struct SettingsView: View {
                     Text(ultrafastResult.message).foregroundStyle(ultrafastResult.failed ? Color.red : Color.secondary)
                         .textSelection(.enabled).accessibilityIdentifier("setVoiceUltrafastResult")
                 }
-            }
-            Section("Integrations", symbol: "puzzlepiece.extension") {
-                VoiceStartupSettingsRow(model: model)
             }
             NotificationReplySettingsSection.live(model: model)
             // Custom commands, including their file and recovery controls, are edited only on Home.
@@ -2965,17 +3029,18 @@ struct SettingsView: View {
                 Toggle("Plurals", isOn: $model.commandPluralsEnabled)
                     .accessibilityIdentifier("commandPluralsEnabled")
                     .help(CommandPluralsToggle.help)
-                Toggle("Recognize alternate spellings", isOn: $model.similarPhrases)
-                    .accessibilityIdentifier("similarPhrases")
-                    .help("Accept alternate spellings for saved phrases. Turn off to require an exact match.")
-                Text(model.similarPhrases ? "Also matches each phrase’s alternate spellings." : "Phrases must match exactly. Capitalization, spaces and punctuation can differ.")
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Toggle("Recognize alternate spellings", isOn: $model.similarPhrases)
+                        .accessibilityIdentifier("similarPhrases")
+                        .help("Accept alternate spellings for saved phrases. Turn off to require an exact match.")
+                    CommandInfoButton(title: "Recognize alternate spellings", detail: "When on, each phrase also matches its alternate spellings. When off, phrases must match exactly. Capitalization, spaces and punctuation can still differ.")
+                }
                 if (model.commandAvailability.isEnabled(.wakePhrase) && !model.hasPhrase(.wakePhrase))
                     || (model.commandAvailability.isEnabled(.sleepPhrase) && !model.hasPhrase(.sleepPhrase)) {
                     Label("Add a wake phrase and an end phrase on Home.", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
                 HStack(alignment: .top) {
-                    Text(RepeatCountToggle.settingsHelp).foregroundStyle(.secondary)
+                    Text("Repeat count").help(RepeatCountToggle.settingsHelp)
                     Button { showRepeatHelp = true } label: { Image(systemName: "info.circle") }
                         .buttonStyle(.borderless).accessibilityLabel("About Repeat count")
                         .help("See how to repeat a command by saying a number after it.")
@@ -3015,7 +3080,12 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Sounds", symbol: "speaker.wave.2.fill") {
-                Toggle("Sound effects", isOn: $model.soundEffects).accessibilityIdentifier("soundEffects").help("Play the sounds configured for commands. Highlighting alone doesn't mean an action completed.")
+                HStack(spacing: 6) {
+                    Toggle("Sound effects", isOn: $model.soundEffects)
+                        .accessibilityIdentifier("soundEffects")
+                        .help("Play the sound you chose for each command.")
+                    CommandInfoButton(title: "Sound effects", detail: "Choose each command’s sound from its gear on Home. Check Last command to see the result.")
+                }
                 LabeledContent("Volume") {
                     HStack {
                         Slider(value: $model.soundEffectsVolume, in: 0...1)
@@ -3024,10 +3094,9 @@ struct SettingsView: View {
                         Text("\(Int((model.soundEffectsVolume * 100).rounded()))%").monospacedDigit().frame(minWidth: 38)
                     }
                 }.disabled(!model.soundEffects)
-                Text("Choose each command’s sound from its gear on Home.").foregroundStyle(.secondary)
             }
             Section("Agent Flow", symbol: "waveform") {
-                LabeledContent("Minimum time between recording commands") {
+                LabeledContent {
                     Stepper(value: $model.agentFlowRecordingIntervalMilliseconds, in: AgentFlowRecording.intervalRange, step: 50) {
                         let milliseconds = model.agentFlowRecordingIntervalMilliseconds
                         Text(milliseconds == 0 ? "Off" : "\(milliseconds) ms").monospacedDigit()
@@ -3035,13 +3104,12 @@ struct SettingsView: View {
                     .accessibilityLabel("Minimum time between recording commands")
                     .accessibilityIdentifier(AgentFlowRecording.intervalKey)
                     .help("Set the minimum time between Start and Stop in Agent Flow. Only the last request runs after the wait.")
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Minimum time between recording commands")
+                        CommandInfoButton(title: "Recording commands", detail: "The first command runs straight away. If you say Start or Stop again during the wait, Hey Mac keeps only the last request.")
+                    }
                 }
-                Text("The first command runs straight away. If you say Start or Stop again during the wait, Hey Mac keeps only the last request.")
-                    .foregroundStyle(.secondary)
-            }
-            Section("Spotify", symbol: "music.note") {
-                SpotifyVolumeSettings(model: model)
-                OtherAppsSpotifySettings(ducking: model.spotifyDucking)
             }
             Section("Transcript Archive", symbol: "archivebox.fill") {
                 Toggle("Save transcripts", isOn: $model.saveTranscripts).accessibilityIdentifier("saveTranscripts").help("Save what Hey Mac hears as local JSON files. Audio isn’t saved.")

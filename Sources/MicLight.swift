@@ -65,14 +65,27 @@ struct MicLightAction: Equatable {
     private static let names = LightsActionApp.spokenNames.map {
         $0 == LightsActionApp.micLight ? $0.lowercased() : $0
     }
-    static let session = names.flatMap { name in
-        [Self(words: "Start " + name, target: .resume), Self(words: "Stop " + name, target: .pause)]
+    // “Lights Action resume” and “Resume Lights Action” restore the same
+    // saved mix as Start. A source qualifier still wins. — GPT-6.3 Astra
+    private static func pauseAndResume(_ name: String) -> [Self] {
+        [Self(words: "Resume " + name, target: .resume), Self(words: "Pause " + name, target: .pause),
+         Self(words: name + " resume", target: .resume), Self(words: name + " pause", target: .pause)]
     }
+    static let session = names.flatMap { name in
+        [Self(words: "Start " + name, target: .resume), Self(words: "Stop " + name, target: .pause)] + pauseAndResume(name)
+    }
+    static let sessionWords = Set(session.map { PhraseMatcher.words($0.words) })
+
     static let namedSources: [Self] = names.flatMap { name in
         Source.allCases.flatMap { source in
             source.names.flatMap { noun in
-                verbs.map { verb in
+                let usual = verbs.map { verb in
                     Self(words: "\(verb) \(name) \(noun)", target: .source(source, verb == "Start" || verb == "Turn on"))
+                }
+                // Reserve the whole phrase, including “Lights Action pause
+                // music”, before the embedded playback command can win.
+                return usual + pauseAndResume(name).map { action in
+                    Self(words: action.words + " " + noun, target: .source(source, action.target == .resume))
                 }
             }
         }

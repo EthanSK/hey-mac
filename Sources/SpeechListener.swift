@@ -7,6 +7,7 @@ import CoreAudio
     var onText: ((String, [(word: String, start: Double, end: Double)]) -> Void)?
     var onLevel: ((InputAudioLevel) -> Void)?
     var onStartingLevel: ((InputAudioLevel?) -> Void)?
+    var onCommandMicrophone: ((AVAudioPCMBuffer, Double, Bool) -> Void)?
     var onLiveMicrophone: ((AVAudioPCMBuffer, Double, Bool) -> Void)?
     var onError: ((Error) -> Void)?
     var onSession: (() -> Void)?
@@ -359,6 +360,7 @@ import CoreAudio
                 guard let self, self.session == token else { break }
                 let gap = expected.map { frame.sequence != $0 } ?? false
                 expected = frame.sequence &+ 1
+                self.onCommandMicrophone?(frame.buffer, frame.capturedAt, gap)
                 self.onLiveMicrophone?(frame.buffer, frame.capturedAt, gap)
             }
         }

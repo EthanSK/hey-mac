@@ -4,7 +4,13 @@ import Foundation
 // Ethan's “while Codex speaks” follows speech in Codex's own output during
 // a confirmed call. Never take a reply signal from the Mac mix. — GPT-6.3 Astra
 protocol VideoReplyReading: Sendable {
-    func read(quietMilliseconds: Int) async -> VideoReplyObservation
+    func sample(quietMilliseconds: Int, detectSpeech: Bool) async -> (VideoReplyObservation, VideoReplyFrame?)
+}
+
+struct VideoReplyFrame: Sendable {
+    let left: [Float], right: [Float]
+    let gap: Bool
+    let end: Double
 }
 
 enum VideoReplyObservation: Sendable, Equatable {
@@ -60,8 +66,8 @@ actor VideoReplyAudio: VideoReplyReading {
         return process.object
     }
 
-    func read(quietMilliseconds: Int) -> VideoReplyObservation {
-        guard !Task.isCancelled else { return .unavailable }
+    func sample(quietMilliseconds: Int, detectSpeech: Bool) -> (VideoReplyObservation, VideoReplyFrame?) {
+        guard !Task.isCancelled else { return (.unavailable, nil) }
         let now = ProcessInfo.processInfo.systemUptime
         if now >= nextCheck {
             let current = Self.audioHelper()
@@ -79,14 +85,16 @@ actor VideoReplyAudio: VideoReplyReading {
             }
             nextCheck = now + (tap == nil ? 2 : 1)
         }
-        guard let tap else { return .unavailable }
+        guard let tap else { return (.unavailable, nil) }
         if let frame = tap.reference.takeReply() {
             lastFrame = now
-            return detector.consume(frame, quietMilliseconds: quietMilliseconds)
+            guard detectSpeech else { detector.interrupt(); return (.collecting, frame) }
+            let value = detector.consume((frame.left, frame.right, frame.gap), quietMilliseconds: quietMilliseconds)
+            return (value, frame)
         }
-        guard now - lastFrame > 0.3 else { return .collecting }
+        guard now - lastFrame > 0.3 else { return (.collecting, nil) }
         self.tap = nil
         detector.interrupt()
-        return .unavailable
+        return (.unavailable, nil)
     }
 }

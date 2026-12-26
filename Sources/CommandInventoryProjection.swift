@@ -34,6 +34,10 @@ import Foundation
             row.sentenceTimingEnabled = commandTiming.usesTiming(key, enabled: commandTimingEnabled)
             row.rejectionWordsKey = key
             row.rejectionWords = .init(before: rejection.before, after: rejection.after)
+            if protectLightSession {
+                let protected = lightActions.map(\.words).filter { MicLightAction.sessionWords.contains(PhraseMatcher.words($0)) }
+                if !protected.isEmpty { row.beforeAndAfterPhrases = protected }
+            }
             row.phrases = lightActions.map {
                 .init(role: "primary", text: $0.words, spellingSource: $0.stockSpellings.isEmpty ? nil : "default",
                       configuredSpellings: $0.stockSpellings, effectiveSpellings: $0.effectiveSpellings)

@@ -71,7 +71,7 @@ For safe conversation about the app, call the helper **Hey Mac** and its End com
 
 Speech recognition runs on your Mac, by default with the bundled Nemotron model through Core ML, using CPU and Neural Engine with GPU off. Hey Mac then drives Codex through its own Voice shortcut and End Voice control. Local phrase detection needs no Agent Flow, proxy, server, account or API key.
 
-In **Settings → Spotify**, choose **Lower Spotify while Codex speaks** to lower the music just during spoken replies and bring it back afterwards. Set **Lower by** to choose 3–24 dB. Spotify’s own slider keeps your normal level. Hey Mac works on its own. If Lights Action is open, both apps share the same setting and audio output. Turning this on switches off **Set volume during Voice** and keeps your saved maximum. Turning it off leaves your usual volume alone.
+In **More Settings → Integrations → Shared audio → Spotify**, choose **Lower Spotify while Codex speaks** to lower the music just during spoken replies and bring it back afterwards. Set **Lower by** to choose 3–24 dB. Spotify’s own slider keeps your normal level. Hey Mac works on its own. If Lights Action is open, both apps share the same setting and audio output. Turning this on switches off **Set volume during Voice** and keeps your saved maximum. Turning it off leaves your usual volume alone.
 
 Say **Volume undo** or **Volume redo** to move one change at a time. **Spotify volume**, **Zoom** in Chrome and **Set speed** in Codex Voice take the same endings. Hey Mac remembers up to 32 verified changes per target until it quits. A new change clears that target’s redo steps. **YouTube volume** and **Video volume** require an Agent Flow Bridge with player history support. They never change Mac volume.
 
@@ -248,7 +248,7 @@ The menu bar has **Start listening** / **Stop listening** and the same Voice con
 
 On Home, **Commands** includes apps and Mac controls in one list. Groups start expanded. Click a heading to hide or show its commands. Each group keeps its own place. A group switch turns built-in commands off and restores your choices when you turn it back on. Your own commands work independently.
 
-To remove a built-in command, use **⋯** beside its group and select the command under **Remove command**. It disappears from the list and Hey Mac stops listening for all its spellings. Use the return arrow on that group to restore it. You can also go to **More Settings → Disabled Commands → Restore command**. Turning a group off and on leaves removed commands alone. The **+** button is for your own commands.
+Open a built-in command’s settings and choose **Remove command**. For Lights Action, open the group’s settings and use the minus button beside the command. It disappears from the list and Hey Mac stops listening for all its spellings. Use the return arrow on that group to restore it. You can also go to **More Settings → Disabled Commands → Restore command**. Turning a group off and on leaves removed commands alone. The **+** button is for your own commands.
 
 Click **+** beside a heading to [add a custom command](#custom-commands) there. Use the gear to move it later. The last group, **Custom commands**, holds commands you haven’t assigned to another group. Each gear opens a separate dialog. Scroll inside it for more options.
 
@@ -258,9 +258,15 @@ Use a command’s gear to edit its phrases. The coloured dot sets the flash you 
 
 **Agent Flow** handles dictation. **Agent Flow Bridge** handles browser video and Set zoom. Under **Commands**, Zoom in and Zoom out work across apps. Play music, Pause music and Next track use the Mac’s playback controls. Spotify’s own volume is under **Spotify**.
 
+### Ignore commands spoken by Codex
+
+Go to **More Settings → Integrations → Shared audio** and turn on **Ignore commands spoken by Codex**. It starts off. During a Voice call, Hey Mac checks the sound picked up by your command microphone against Codex’s own audio at the time you spoke. If the command matches the sound from your speakers, **Last command** shows **Ignored because Codex was speaking**. There’s no command sound or light flash.
+
+You can still speak over Codex. A quiet voice can be hard to separate from loud speakers. If Hey Mac can’t get the audio or match the timing, commands work as usual. The comparison uses a few seconds of audio in memory on your Mac. It doesn’t save a recording or change what Codex hears.
+
 ### Pause video while speaking
 
-In **More Settings → Automatic video pauses** or **Home → Commands → Agent Flow Bridge**, choose what pauses a playing Chrome video.
+In **More Settings → Integrations → Shared audio → Automatic video pauses** or **Home → Commands → Agent Flow Bridge**, choose what pauses a playing Chrome video.
 
 - **Pause video while speaking** starts on. It uses the command microphone while Hey Mac is listening, even outside a call or when the call is muted. Any nearby voice can count. It doesn’t wait for a recognised word.
 - **Pause video while Codex speaks** starts off. During a verified Codex Voice call, Hey Mac checks for speech in Codex’s own audio. It works independently of the microphone option. Other speech played by Codex can also count. If Hey Mac can’t isolate Codex audio, this option waits.
@@ -306,7 +312,7 @@ To use Hey Mac’s built-in mic effect on its own, close the standalone app firs
 
 Choose one room or all eligible rooms, start listening and turn on Microphone lights. It uses one already lit, connected colour lamp with a supported gamut in each eligible room. Hallways and protected rooms are excluded. During ordinary lighting it chooses a contrasting colour or uses a distinct colour already present. Active effects or streaming can prevent it from starting.
 
-With the standalone app running, **Stop Lights Action** pauses all its lighting. **Start Lights Action** resumes the same sources. To change one source, say **Start** or **Stop** followed by the app name and the source. **Mute** also turns off that source.
+With the standalone app running, **Stop Lights Action** pauses all its lighting. **Start Lights Action** resumes the same sources. You can also say **Pause Lights Action**, **Lights Action pause**, **Resume Lights Action** or **Lights Action resume**. With sentence timing on, pause before and after a whole-app command. To change one source, say **Start** or **Stop** followed by the app name and the source. **Mute** also turns off that source.
 
 - **Start Lights Action mic** follows your microphone. You can also say **microphone**.
 - **Stop Lights Action Codex voice** turns off lighting for spoken replies. You can also say **AI voice**, **Codex**, **voice** or **speaker**.
@@ -341,7 +347,7 @@ These actions can run from words heard nearby. Choose distinctive phrases. Only 
 - **Arguments** are optional. Each row is one value given to the script exactly as typed, such as `--quick` or a path with spaces. Quotes, `~` and `$` aren't expanded.
 - **Working folder** is optional; the script starts there.
 
-Commands are saved in `CustomPhrases.json` in Hey Mac's Application Support folder. To edit it by hand, use the **⋯** menu beside Custom commands to open or reload the file. If the file can't be read, Home shows why, keeps custom commands off and never rewrites it; fix it, then choose **Reload**. Existing script entries still work. The optional group only controls placement on Home. For example, this script can stay in Custom commands:
+Commands are saved in `CustomPhrases.json` in Hey Mac's Application Support folder. To edit it by hand, use the file menu beside Custom commands to open or reload the file. If the file can't be read, Home shows why, keeps custom commands off and never rewrites it; fix it, then choose **Reload**. Existing script entries still work. The optional group only controls placement on Home. For example, this script can stay in Custom commands:
 
 ```json
 [
@@ -382,7 +388,7 @@ The app reads the exact originating chat's saved user-message boundary and optio
 
 ## Spotify volume during chat
 
-Enable **Settings → Spotify → Set volume during Voice** to cap Spotify's own slider at your maximum volume during Voice (50% initially) while a native call is on. A quieter setting stays quieter. **Allow Spotify control** requests macOS Automation permission; Spotify must already be open. This never starts playback or changes the Mac's output volume.
+Enable **More Settings → Integrations → Shared audio → Spotify → Set volume during Voice** to cap Spotify's own slider at your maximum volume during Voice (50% initially) while a native call is on. A quieter setting stays quieter. **Allow Spotify control** requests macOS Automation permission; Spotify must already be open. This never starts playback or changes the Mac's output volume.
 
 With Set volume during Voice enabled and a known active call, muting the microphone or silencing Voice output restores the saved Spotify level. This applies to confirmed native controls as well as Hey Mac's admitted command directions. Clearing one mute reason keeps the saved level while the other remains; the conversation cap returns when both clear. Repeated Hey Mac commands still send one configured toggle each. Manual slider protection and call-end restoration remain unchanged.
 

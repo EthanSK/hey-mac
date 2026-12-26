@@ -91,7 +91,7 @@ struct CustomCommandsSection: View {
                     Button("Reload CustomPhrases.json", systemImage: "arrow.clockwise") { model.loadCustomScriptPhrases() }
                         .help("Use the latest phrases and scripts saved in the file.")
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "doc.text")
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Open or reload CustomPhrases.json").accessibilityLabel("Custom commands file")
