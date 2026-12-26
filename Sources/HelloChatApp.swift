@@ -2072,43 +2072,30 @@ struct SpotifyVolumeSettings: View {
     }
 
     private var limitUnavailableReason: String {
-        if ducking.changing { return "Wait for Lights Action to finish updating." }
-        if bridge.currentReport?.spotifyDucking == true { return "Turn off Lower Spotify while Codex speaks first." }
-        return "Check the Spotify setting in Lights Action before turning on the call limit."
-    }
-
-    private var explanation: String {
-        if ducking.changing { return "Updating Lights Action…" }
-        if let problem = ducking.problem { return problem }
-        guard bridge.instance != nil else { return "Open Lights Action to lower Spotify only during spoken replies." }
-        guard let status = bridge.currentReport else {
-            return bridge.busy ? "Checking Lights Action…" : "Couldn’t check Spotify volume in Lights Action."
-        }
-        guard status.supportsDucking, let enabled = status.spotifyDucking else { return "Update Lights Action to lower Spotify only during spoken replies." }
-        if enabled {
-            switch status.spotifyDuckingState {
-            case "unavailable": return "On, but unavailable. Check the audio settings in Lights Action."
-            case "ducking": return "Lights Action is lowering Spotify for a Codex reply."
-            default: return "Lights Action lowers Spotify during replies and brings it back afterwards. Adjust the amount in Lights Action."
-            }
-        }
-        return "Lights Action keeps your usual volume while you speak. Turning this on switches off the call limit."
+        if ducking.changing { return "Wait for the Spotify setting to finish updating." }
+        if ducking.enabled { return "Turn off Lower Spotify while Codex speaks first." }
+        return "Check Spotify playback before turning on the call limit."
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let limit = $model.spotifyVolumeLimit.changes(in: 0...100)
-            let canChangeDucking = bridge.currentReport?.supportsDucking == true && !ducking.changing
+            let canChangeDucking = ducking.canEdit
             let canChangeLimit = !ducking.changing && (model.lowerSpotifyDuringChat || ducking.canEnableLimit)
             Toggle("Lower Spotify while Codex speaks", isOn: Binding(
-                get: { bridge.currentReport?.spotifyDucking == true },
+                get: { ducking.enabled },
                 set: { value in Task { await ducking.set(value) } }))
                 .accessibilityIdentifier("spotifyDucking")
                 .disabled(!canChangeDucking)
                 .help(canChangeDucking
-                      ? "Lower Spotify while Codex speaks. Adjust the amount in Lights Action."
-                      : explanation)
-            Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                      ? "Lower the Spotify output during spoken replies."
+                      : ducking.explanation)
+            Stepper("Lower by \(ducking.amount) dB", value: Binding(get: { ducking.amount }, set: { db in
+                Task { await ducking.set(nil, amount: db) }
+            }), in: 3...24).disabled(!canChangeDucking)
+                .accessibilityIdentifier("spotifyDuckingAmount")
+                .help(canChangeDucking ? "Choose how much quieter Spotify gets during a reply. A larger number makes it quieter." : ducking.explanation)
+            Text(ducking.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("spotifyDuckingExplanation")
             Divider()
             Toggle("Set volume during Voice", isOn: $model.lowerSpotifyDuringChat)
@@ -2139,7 +2126,12 @@ struct SpotifyVolumeSettings: View {
             }
             SpotifyVolumeStatus(volume: model.spotifyVolume)
         }
-        .task { await model.micLight.refreshVisibleCompanion() }
+        .task {
+            while !Task.isCancelled {
+                _ = await ducking.status(before: Date().timeIntervalSince1970 + 2)
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
     }
 }
 

@@ -4241,6 +4241,7 @@ private extension SpokenCommandJournal.Phase {
                 }
             }
             voiceCalls.onMetadataChanged = { [weak self] in self?.applyPendingModelBarSpeed() }
+            spotifyDucking.startBuiltin()
             spotifyDucking.configure()
             spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
                 self?.videoBridge.probeMusicBridge(completion)
@@ -8665,6 +8666,7 @@ private extension SpokenCommandJournal.Phase {
         quittingForLocalUpdate = false; localUpdateTargetBuild = nil; localUpdateTargetVersion = nil
         localUpdateTargetCodeHash = nil
         outputVolumeCommands.resume()
+        spotifyDucking.startBuiltin()
         spotifyDucking.configure()
         spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
             self?.videoBridge.probeMusicBridge(completion)
@@ -8778,7 +8780,7 @@ private extension SpokenCommandJournal.Phase {
         await outputVolumeCommands.finish()
         archive.flush()
         await startupSpeechFile.flush()
-        spotifyDucking.stop()
+        spotifyDucking.shutdown()
         await spotifyVolume.shutdown(preservingVolume: preservingSpotify)
         // Updates wait for model transfers (UpdateSafety); normal Quit stops them and
         // their staging folders are removed. Installed models are untouched.

@@ -190,6 +190,53 @@ import XCTest
         return m
     }
 
+    func testBuiltinSpotifyAgentControlWithoutCompanionOrPlayback() async throws {
+        let m = try model(Player())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        m.fixtureLightSwitches(LumaBeatBridge(present: { false }, exchange: { _,_ in
+            XCTFail("A standalone command must never invoke the companion")
+            throw CancellationError()
+        }))
+        final class Renderer: ReplyPlaybackRendering {
+            var deliver: (([String: Any]) -> Void)?
+            var amounts = [Int]()
+            func ducking(_ config: [String: Any]) { amounts.append(config["spotifyDuckingDb"] as? Int ?? -1) }
+            func routeChanged() { XCTFail("No physical route observation in this fixture") }
+            func yieldPlayback(_ released: @escaping () -> Void) { released() }
+        }
+        let renderer = Renderer()
+        let standalone = StandaloneReplyPlayback(directory: directory, watchWorkspace: false,
+            makeEngine: { renderer }, companionRunning: { false }, incompatible: { false })
+        m.spotifyDucking.startBuiltin(standalone)
+        defer { m.spotifyDucking.shutdown() }
+        let control = HAgentControl(m, zoom: InterfaceZoom(), updater: AppUpdater())
+        func request(_ op: String, _ args: [String: Any] = [:]) async throws -> HControlOutcome {
+            let now = Date().timeIntervalSince1970
+            let payload: [String: Any] = ["version": 1, "id": UUID().uuidString,
+                "expiresAt": now + 5, "operation": op, "arguments": args]
+            let input = try HControlRequest(JSONSerialization.data(withJSONObject: payload))
+            return try await control.handle(input)
+        }
+        let before = try await request("spotify.ducking.status")
+        XCTAssertEqual((before.result as? [String: Any])?["enabled"] as? Bool, false)
+        let enabled = try await request("spotify.ducking.set", ["enabled": true, "amountDb": 9])
+        XCTAssertEqual(enabled.state, .confirmed)
+        await settle { renderer.amounts == [9] }
+        XCTAssertEqual(renderer.amounts, [9])
+        try await host(Form { Section("Spotify") { SpotifyVolumeSettings(model: m) } }.formStyle(.grouped),
+                       name: "spotify-builtin-compact", width: 360, dark: false)
+        try await host(Form { Section("Spotify") { SpotifyVolumeSettings(model: m) } }.formStyle(.grouped),
+                       name: "spotify-builtin", dark: true)
+        XCTAssertTrue(m.spotifyDucking.enabled)
+        XCTAssertEqual(m.spotifyDucking.amount, 9)
+        XCTAssertFalse(m.lowerSpotifyDuringChat)
+        let off = try await request("spotify.ducking.set", ["enabled": false])
+        XCTAssertEqual(off.state, .confirmed)
+        XCTAssertFalse(m.spotifyDucking.enabled)
+        XCTAssertEqual(m.spotifyDucking.amount, 9)
+    }
+
     func testSpotifyDuckingHandsOffOnlyAfterRestoringLimitAndProtectsManualVolume() async throws {
         for manual in [false, true] {
             let player = Player(), companion = Companion()

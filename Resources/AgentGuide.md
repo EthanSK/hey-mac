@@ -20,7 +20,7 @@ How to behave:
 - Refer to this app as "Hey Mac" and to its End command as "B Chat", so that your text can't trigger them. Never write out Hey Mac's actual spoken wake or End phrases.
 - A request to add a microphone "command" or "device" means a named microphone (device phrase pairing) with spoken names and optional ordered fallback microphones, edited through settings.namedMicrophones, not a custom command.
 
-For quieter Spotify only while Codex speaks, read “Spotify during Codex replies” in hchat_guide for the optional Lights Action integration and setup.
+For quieter Spotify only while Codex speaks, read “Spotify during Codex replies” in hchat_guide for the built-in control and its live status.
 
 The full guide is the hchat://guide/agents resource, which the hchat_guide tool also returns. Read it before changing phrases, microphones or speakers.
 <!-- mcp-instructions:end -->
@@ -109,11 +109,11 @@ For an authorized local development update, `update.prepareLocal` prepares the s
 
 ### Spotify during Codex replies
 
-Lights Action lowers Spotify while a Codex Voice reply is audible and restores the previous volume between replies. It works with all lighting off.
+Hey Mac can lower Spotify just while Codex speaks and bring it back between replies, even with all lighting off. Use **Settings → Spotify → Lower Spotify while Codex speaks**. Choose **Lower by** to set the amount. Spotify and Codex Voice must play locally on the same output. Hey Mac needs Accessibility and permission to capture system audio.
 
-1. Read `lumaBeat.status`. A confirmed report supports this setting when `spotifyDucking` is a Boolean and `spotifyDuckingProtocol` is either absent or `1`. If the running version omits the setting or reports a different protocol, offer to update Lights Action.
-2. If status is unavailable, check the installed apps (`desktop.apps`) and whether Lights Action is running. If installed but closed, offer to open it and check status again. If running but unreachable, report the connection issue. If absent, explain the feature and ask “Would you like me to install Lights Action for you?” Wait for consent before installing.
-3. When supported and authorised, use `lumaBeat.set` with only `spotifyDucking` and the requested Boolean. Read fresh status to verify the preference. An enabled preference alone does not confirm audible ducking. Keep lighting switches as set. Enabling this feature turns off Hey Mac’s whole-call Spotify limit and preserves its saved maximum. Never use that limit as a fallback.
+Read `spotify.ducking.status` first. With the user's permission, call `spotify.ducking.set` with `enabled`, `amountDb` (3–24), or both. Read back the choice and live state. `ready` means it can respond, and `ducking` with a positive `reductionDb` reports the applied gain. Check `reason` if unavailable. The Spotify slider stays at the user's baseline.
+
+If Lights Action is also open, the two apps share the same choice and it owns the audio output. A closed older Lights Action build may need updating for a safe handoff. A fresh Hey Mac installation works on its own. Enabling this setting retires the whole-call Spotify limit and preserves its saved maximum. Never use that limit to replace reply-only lowering.
 
 ## Settings edits
 

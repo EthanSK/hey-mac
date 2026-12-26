@@ -1,5 +1,7 @@
 # Licensing scope and release policy
 
+The audio engine extracted from Lights Action in `Sources/ReplyPlayback` retains its [original copyright notice](LICENSES/reply-playback.txt). Both apps build the same first-party engine.
+
 ## Current source offer
 
 Ethan-owned first-party material identified below is offered under the

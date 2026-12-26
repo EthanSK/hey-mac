@@ -75,6 +75,7 @@ struct LumaBeatReport: Codable, Equatable {
         if let wanted = request["spotifyDucking"] as? Bool, report.spotifyDucking != wanted {
             throw LumaBeatBridge.Failure.unconfirmed
         }
+        if let db = request["spotifyDuckingDb"] as? Int, report.spotifyDuckingDb != db { throw LumaBeatBridge.Failure.unconfirmed }
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }
@@ -91,12 +92,13 @@ struct LumaBeatReport: Codable, Equatable {
     }
     nonisolated static let location = supportedBundles[0]
     private let testExchange: Exchange?
+    private let testPresence: () -> Bool
     private var generation = 0
     var didChange: (() -> Void)?
     // Presence selects a controller, never grants trust. Each CLI operation still
     // requires a unique live owner, the expected path and a valid signature.
     var instance: pid_t? {
-        if testExchange != nil { return -1 }
+        if testExchange != nil { return testPresence() ? -1 : nil }
         return NSRunningApplication.runningApplications(withBundleIdentifier: Self.identifier)
             .first(where: { !$0.isTerminated })?.processIdentifier
     }
@@ -131,7 +133,8 @@ struct LumaBeatReport: Codable, Equatable {
     private var lastHint: Bool?
     private var sendingHint = false
     var canEnable: Bool { report?.available == true }
-    init(exchange: Exchange? = nil) {
+    init(present: @escaping () -> Bool = { true }, exchange: Exchange? = nil) {
+        self.testPresence = present
         self.testExchange = exchange
     }
 
@@ -376,10 +379,10 @@ struct LumaBeatReport: Codable, Equatable {
             guard current() else { return unknown }
             guard write.state == .confirmed || timedOut else { return write }
             guard read.state == .confirmed, let report = currentReport,
-                  fields["spotifyDucking"] != nil || report.available else {
+                  fields["spotifyDucking"] != nil || fields["spotifyDuckingDb"] != nil || report.available else {
                 return timedOut ? write : .init(.unknown, message: read.message ?? detail)
             }
-            if fields["spotifyDucking"] != nil || report.updating != true {
+            if fields["spotifyDucking"] != nil || fields["spotifyDuckingDb"] != nil || report.updating != true {
                 return accepts(report) ? read : (timedOut ? write : unknown)
             }
             guard Date().timeIntervalSince1970 + 0.15 < deadline else { break }
@@ -458,8 +461,10 @@ struct LumaBeatReport: Codable, Equatable {
         guard !busy else { return .init(.conflict, message: "The Lights Action app is still responding.") }
         guard before > Date().timeIntervalSince1970 else { return .init(.invalid, message: "The request expired.") }
         if operation == "set" {
-            if arguments["spotifyDucking"] != nil {
-                guard arguments.count == 1, arguments["spotifyDucking"] is Bool,
+            if arguments["spotifyDucking"] != nil || arguments["spotifyDuckingDb"] != nil {
+                guard Set(arguments.keys).isSubset(of: ["spotifyDucking","spotifyDuckingDb"]),
+                      arguments["spotifyDucking"] == nil || arguments["spotifyDucking"] is Bool,
+                      arguments["spotifyDuckingDb"] == nil || (arguments["spotifyDuckingDb"] as? Int).map((3...24).contains) == true,
                       currentReport?.supportsDucking == true else {
                     return .init(.invalid, message: "Check Spotify volume in Lights Action first.")
                 }

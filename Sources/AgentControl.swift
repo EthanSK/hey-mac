@@ -99,6 +99,17 @@ import Foundation
             let bound = try HControlCall(request)
             return .init(.confirmed, try await model.voiceStartup(for: bound, claim: true))
         }
+        add("spotify.ducking.status") { [model] request in
+            await model.spotifyDucking.status(before: request.expires)
+        }
+        operations["spotify.ducking.set"] = Operation(kind: "action", fields: [:], optionalFields: [
+            "enabled": .bool, "amountDb": .integer(3...24)
+        ]) { [model] request in
+            let result = await model.spotifyDucking.set(request.arguments["enabled"] as? Bool,
+                amount: request.arguments["amountDb"] as? Int, before: request.expires)
+            guard result.state == .confirmed else { return result }
+            return await model.spotifyDucking.status(before: request.expires)
+        }
         for verb in ["status","rooms","stop"] {
             add("lumaBeat." + verb, verb == "stop" ? "action" : "read") { [model] request in
                 await model.lumaBeat.send(verb, before: request.expires)

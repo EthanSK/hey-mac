@@ -70,7 +70,7 @@ Read [LEARNINGS.md](../../../LEARNINGS.md) before fragile changes. Inspect the a
 
 ## Voice and keyboard behavior
 
-- User-requested — 2026-12-25. “Reduce the volume of Spotify while Codex is speaking” and leave it at the chosen level when listening or speaking. For that mode use [Spotify during Codex replies in the agent guide](../../../Resources/AgentGuide.md#spotify-during-codex-replies) and its signed status. Lights Action owns the setting, amount, reply detection and audio processing. Never start a second volume reduction, enable lighting, or fall back to the whole-call limit on a failed handoff. Respect explicit legacy choices and manual changes.
+- User-requested — 2026-12-26. “Just put it into Hey Mac” so people can lower Spotify while Codex speaks without installing Lights Action. Follow [Spotify during Codex replies in the agent guide](../../../Resources/AgentGuide.md#spotify-during-codex-replies) for the shared control, actual output and permissions. Preserve the separate whole-call option and manual choices.
 - Preserve the user’s saved Spotify maximum rather than resetting it to a factory value. Keep prior-volume restoration, already-quieter volume and manual adjustments. The implementation and UI share the policy in [SpotifyVolumeSession.swift](../../../Sources/SpotifyVolumeSession.swift); private preference history records personal values. User-requested — 2026-11-07; corrected 2026-11-22.
 
 - Preserve an active Codex call on normal Hey Mac Quit: detach local listening/control work without sending End. Explicit spoken/button End remains separate. Inspect [GateModel.swift](../../../Sources/GateModel.swift), [NativeVoice.swift](../../../Sources/NativeVoice.swift), and [NativeVoiceTests.swift](../../../Tests/NativeVoiceTests.swift).
