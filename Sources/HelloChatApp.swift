@@ -5,7 +5,6 @@ import Combine
 import SwiftUI
 import CoreML
 import FluidAudio
-import ReplyPlayback
 import AVFoundation
 import UniformTypeIdentifiers
 import Darwin
@@ -2077,12 +2076,10 @@ struct PhraseFields: View, Equatable {
 // The command gear and Settings compose the same Spotify controls and saved limit. — GPT-6.1 Sol
 struct SpotifyVolumeSettings: View {
     @ObservedObject var model: GateModel
-    @ObservedObject private var bridge: LumaBeatBridge
     @ObservedObject private var ducking: SpotifyDucking
 
     init(model: GateModel) {
         self.model = model
-        bridge = model.lumaBeat
         ducking = model.spotifyDucking
     }
 
@@ -2145,50 +2142,6 @@ struct SpotifyVolumeSettings: View {
             while !Task.isCancelled {
                 _ = await ducking.status(before: Date().timeIntervalSince1970 + 2)
                 try? await Task.sleep(for: .seconds(1.5))
-            }
-        }
-    }
-}
-
-// Settings → Spotify is the only place for this. Another app can't allow itself, so
-// each one that asks appears here with a switch for each thing it asked for. — Claude Opus 5.6
-struct OtherAppsSpotifySettings: View {
-    @ObservedObject var ducking: SpotifyDucking
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("Let other apps lower Spotify", isOn: Binding(
-                get: { ducking.appsEnabled }, set: { value in Task { await ducking.setApps(value) } }))
-                .accessibilityIdentifier("otherAppsSpotify")
-                .disabled(!ducking.canEditApps)
-                .help(ducking.canEditApps ? "Let apps you allow dip Spotify for a moment while they play a sound." : ducking.appsExplanation)
-            Text("An app can dip Spotify for a moment while it plays its own sound. Your Spotify volume setting stays the same.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text(ducking.appsExplanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("otherAppsSpotifyExplanation")
-            ForEach(ducking.appRows) { app in
-                Divider()
-                HStack(alignment: .firstTextBaseline) {
-                    Text(app.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button { ducking.forget(app) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove \(app.name)")
-                        .help("Remove \(app.name) and your choice. It comes back here if it asks again.")
-                }
-                ForEach(PlaybackPermission.allCases, id: \.self) { permission in
-                    if let access = app.access[permission] {
-                        Toggle(permission == .lowerSpotify ? "Lower Spotify" : "Measure sound levels", isOn: Binding(
-                            get: { access == .allowed }, set: { ducking.choose(app, permission, $0) }))
-                            .accessibilityIdentifier("otherApp.\(app.id).\(permission.rawValue)")
-                            .help(permission == .lowerSpotify ? "Let \(app.name) dip Spotify for a moment while it plays a sound."
-                                  : "Let \(app.name) see how loud other apps are. It never receives their sound.")
-                        if permission == .soundLevels {
-                            Text("Shares only how loud an app is, never its sound.")
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
             }
         }
     }
@@ -3038,7 +2991,7 @@ struct SettingsView: View {
             }
             Section("Spotify", symbol: "music.note") {
                 SpotifyVolumeSettings(model: model)
-                OtherAppsSpotifySettings(ducking: model.spotifyDucking)
+                Link("Soundpost setup and app permissions", destination: URL(string: "https://ethansk.github.io/soundpost/")!)
             }
             Section("Transcript Archive", symbol: "archivebox.fill") {
                 Toggle("Save transcripts", isOn: $model.saveTranscripts).accessibilityIdentifier("saveTranscripts").help("Save what Hey Mac hears as local JSON files. Audio isn’t saved.")

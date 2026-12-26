@@ -1,6 +1,6 @@
 # Licensing scope and release policy
 
-The audio engine extracted from Lights Action in `Sources/ReplyPlayback` retains its [original copyright notice](LICENSES/reply-playback.txt). Both apps build the same first-party engine.
+[SoundpostClient](https://github.com/EthanSK/soundpost) connects to the standalone playback app. See [its licence](https://github.com/EthanSK/soundpost/blob/main/LICENSE).
 
 ## Current source offer
 

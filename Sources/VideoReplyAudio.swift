@@ -1,4 +1,4 @@
-import CoreAudio
+import SoundpostClient
 import Foundation
 
 // Ethan's “while Codex speaks” follows speech in Codex's own output during
@@ -42,51 +42,39 @@ struct VideoReplyDetector {
     }
 }
 
-// The on-demand worker owns its own private tap. It neither needs nor
-// enables Voice Clarity's EQ, mixer or output routing. — GPT-6.3 Astra
-actor VideoReplyAudio: VideoReplyReading {
-    private var tap: VideoSpeechTap?
-    private var helper: AudioObjectID?
-    private var nextCheck = 0.0
-    private var lastFrame = 0.0
-    private var detector = VideoReplyDetector()
-
-    static func audioHelper() -> AudioObjectID? {
-        guard let app = VoiceBridge.currentApplication(), let path = app.bundleURL?.path else { return nil }
-        let pid = app.processIdentifier
-        let matches = VoiceClarityDiscovery.voiceHelpers(codexPID: pid, codexBundlePath: path,
-            processes: VoiceClarityHAL.processes(codexPID: pid, spotifyPID: nil))
-        guard matches.count == 1, let process = matches.first, process.object != kAudioObjectUnknown else { return nil }
-        return process.object
+// A missing hook is not quiet. Never create another Codex tap for a video.
+struct ReplySignal {
+    private var at: Double?
+    private var lastSpoken: Double?
+    private var speaking = false
+    mutating func accept(_ frame: [String:Any]) {
+        guard frame["event"] as? String == "activity", frame["call"] as? Bool == true,
+              frame["available"] as? Bool == true, let stamp = frame["at"] as? Double,
+              let active = frame["speaking"] as? Bool else { self = Self(); return }
+        at = stamp
+        if active || speaking { lastSpoken = stamp }
+        speaking = active
     }
+    func value(at now: Double, quietMilliseconds: Int) -> VideoReplyObservation {
+        guard let at, (0...1.2).contains(now - at) else { return .unavailable }
+        if speaking || lastSpoken.map({ now - $0 < Double(quietMilliseconds)/1000 }) == true { return .speaking }
+        return .quiet
+    }
+}
 
+actor VideoReplyAudio: VideoReplyReading {
+    private var feed: PlaybackFeed?
+    private var signal = ReplySignal()
+    private func update(_ frame: [String:Any]) {
+        signal.accept(frame)
+    }
     func read(quietMilliseconds: Int) -> VideoReplyObservation {
         guard !Task.isCancelled else { return .unavailable }
-        let now = ProcessInfo.processInfo.systemUptime
-        if now >= nextCheck {
-            let current = Self.audioHelper()
-            if current != helper {
-                tap = nil
-                helper = current
-                detector.interrupt()
+        if feed == nil {
+            feed = PlaybackFeed(operation: "activity", options: [:]) { [weak self] frame in
+                Task { await self?.update(frame) }
             }
-            if let current, tap == nil, !Task.isCancelled {
-                let input = VideoSpeechTap()
-                if input.start(.codex(current)) {
-                    tap = input
-                    lastFrame = now
-                }
-            }
-            nextCheck = now + (tap == nil ? 2 : 1)
         }
-        guard let tap else { return .unavailable }
-        if let frame = tap.reference.takeReply() {
-            lastFrame = now
-            return detector.consume(frame, quietMilliseconds: quietMilliseconds)
-        }
-        guard now - lastFrame > 0.3 else { return .collecting }
-        self.tap = nil
-        detector.interrupt()
-        return .unavailable
+        return signal.value(at: ProcessInfo.processInfo.systemUptime, quietMilliseconds: quietMilliseconds)
     }
 }

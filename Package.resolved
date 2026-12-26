@@ -1,5 +1,5 @@
 {
-  "originHash" : "517b9d5131e277a6d09b711b393f84a816696153885facea10e80493ce02cc78",
+  "originHash" : "8524c0f91c748f9e6f699123c5d1d0b016ccb6180b5f2301e4dc4673f066b323",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,6 +8,14 @@
       "state" : {
         "revision" : "e0c6103bc87a88d25276cad491c86e757f58c865",
         "version" : "0.18.4"
+      }
+    },
+    {
+      "identity" : "soundpost",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/EthanSK/soundpost.git",
+      "state" : {
+        "revision" : "adeb01d1f50211828abc6af0a80c00f99142fc19"
       }
     },
     {

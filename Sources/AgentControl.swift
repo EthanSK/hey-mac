@@ -110,7 +110,7 @@ import Foundation
             guard result.state == .confirmed else { return result }
             return await model.spotifyDucking.status(before: request.expires)
         }
-        // The shared switch only. Allowing an app stays with the user, in Settings.
+        // Keep the old operation discoverable with an explicit move to Soundpost.
         add("spotify.otherApps.set", "action", ["enabled": .bool]) { [model] request in
             await model.spotifyDucking.setApps(request.arguments["enabled"] as? Bool == true, before: request.expires)
         }

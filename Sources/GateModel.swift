@@ -2014,7 +2014,6 @@ private extension SpokenCommandJournal.Phase {
     }
     func fixtureLightSwitches(_ bridge: LumaBeatBridge) {
         lumaBeat = bridge
-        spotifyDucking.bind()
         micLight.onCommandsChanged = { [weak self] in self?.rebuildLightCommands() }
         micLight.bind(bridge)
     }
@@ -4315,7 +4314,6 @@ private extension SpokenCommandJournal.Phase {
                 }
             }
             voiceCalls.onMetadataChanged = { [weak self] in self?.applyPendingModelBarSpeed() }
-            spotifyDucking.startBuiltin()
             spotifyDucking.configure()
             spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
                 self?.videoBridge.probeMusicBridge(completion)
@@ -8787,7 +8785,6 @@ private extension SpokenCommandJournal.Phase {
         quittingForLocalUpdate = false; localUpdateTargetBuild = nil; localUpdateTargetVersion = nil
         localUpdateTargetCodeHash = nil
         outputVolumeCommands.resume()
-        spotifyDucking.startBuiltin()
         spotifyDucking.configure()
         spotifyVolume.startVideoMusicObservation(enabled: restoreVideoMusicState) { [weak self] completion in
             self?.videoBridge.probeMusicBridge(completion)

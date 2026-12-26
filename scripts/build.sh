@@ -85,7 +85,7 @@ if [[ -d "$resource_bundle" ]]; then
   rm -rf "$resource_bundle"
 fi
 install -m 644 "$build_dir/checkouts/FluidAudio/LICENSE" "$app/Contents/Resources/FluidAudio-LICENSE.txt"
-install -m 644 LICENSES/reply-playback.txt "$app/Contents/Resources/ReplyPlayback-Notice.txt"
+install -m 644 "$build_dir/checkouts/soundpost/LICENSE" "$app/Contents/Resources/Soundpost-LICENSE.txt"
 install -m 644 LICENSE LICENSING.md "$app/Contents/Resources/"
 cp Resources/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 install -m 644 Resources/VoiceStartup.md "$app/Contents/Resources/VoiceStartup.md"

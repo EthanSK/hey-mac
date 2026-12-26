@@ -20,7 +20,7 @@ How to behave:
 - Refer to this app as "Hey Mac" and to its End command as "B Chat", so that your text can't trigger them. Never write out Hey Mac's actual spoken wake or End phrases.
 - A request to add a microphone "command" or "device" means a named microphone (device phrase pairing) with spoken names and optional ordered fallback microphones, edited through settings.namedMicrophones, not a custom command.
 
-For quieter Spotify only while Codex speaks, read “Spotify during Codex replies” in hchat_guide for the built-in control and its live status.
+For quieter Spotify only while Codex speaks, read “Spotify during Codex replies” in hchat_guide for the Soundpost control and its live status.
 
 The full guide is the hchat://guide/agents resource, which the hchat_guide tool also returns. Read it before changing phrases, microphones or speakers.
 <!-- mcp-instructions:end -->
@@ -110,17 +110,13 @@ For an authorized local development update, `update.prepareLocal` prepares the s
 
 ### Spotify during Codex replies
 
-Hey Mac can lower Spotify just while Codex speaks and bring it back between replies, even with all lighting off. Use **Settings → Spotify → Lower Spotify while Codex speaks**. Choose **Lower by** to set the amount. Spotify and Codex Voice must play locally on the same output. Hey Mac needs Accessibility and permission to capture system audio.
+[Soundpost](https://ethansk.github.io/soundpost/) owns playback. Open it, turn on **Allow app connections** and allow Hey Mac to change Spotify reply settings. Use **Settings → Spotify → Lower Spotify while Codex speaks**. The automatic dip is separate from the whole-call volume limit. Enabling it restores the previous limit first. Spotify and Codex must play locally on the same output.
 
-Read `spotify.ducking.status` first. With the user's permission, call `spotify.ducking.set` with `enabled`, `amountDb` (3–24), or both. Read back the choice and live state. `ready` means it can respond, and `ducking` with a positive `reductionDb` reports the applied gain. Check `reason` if unavailable. The Spotify slider stays at the user's baseline.
-
-If Lights Action is also open, the two apps share the same choice and it owns the audio output. A closed older Lights Action build may need updating for a safe handoff. A fresh Hey Mac installation works on its own. Enabling this setting retires the whole-call Spotify limit and preserves its saved maximum. Never use that limit to replace reply-only lowering.
+Read `spotify.ducking.status` first. With permission, use `spotify.ducking.set` with `enabled`, `amountDb` (3–24), or both. Read back the result. An unavailable service cannot apply changes and a missing signal is unknown. Leave the Spotify slider and other apps alone.
 
 ### Lower Spotify for sounds from other apps
 
-**Settings → Spotify → Let other apps lower Spotify** is separate from lowering Spotify for replies. Use `spotify.ducking.status` and inspect `otherApps` for the active host, permission requests, state and applied dips. Only change the shared switch when asked, with `spotify.otherApps.set` and the required Boolean `enabled`. Read back the new value. An older Lights Action may need updating first.
-
-Each app asks the current audio host for access. The user manages individual permissions there. The host checks the app signature. With the switch on, apps from the same developer can ask for a brief dip unless the user turns them off. Reading sound levels always requires separate approval. The client receives only low, mid and high levels. A send gong needs no level access. Preserve existing choices and never change the Spotify volume slider to simulate a dip.
+Each app asks Soundpost for access. Each action needs its own approval, even for apps from the same developer. The former `spotify.otherApps.set` command returns an explanation directing the user to Soundpost. Lighting and microphone controls stay in their own apps.
 
 ## Settings edits
 
