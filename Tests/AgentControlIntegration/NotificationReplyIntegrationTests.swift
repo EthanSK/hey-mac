@@ -1520,6 +1520,15 @@ import SwiftUI
                 XCTAssertEqual(other.optionalFields.keys.sorted(), ["localUpdateTransaction"])
                 XCTAssertEqual(other.optionalFields["localUpdateTransaction"]?.schema["format"] as? String, "uuid")
                 XCTAssertTrue(other.fields.isEmpty)
+            } else if name == "spotify.ducking.set" {
+                XCTAssertEqual(other.kind, "action")
+                XCTAssertTrue(other.fields.isEmpty)
+                XCTAssertEqual(other.optionalFields.keys.sorted(), ["amountDb", "enabled"])
+                XCTAssertEqual(other.optionalFields["enabled"]?.schema["type"] as? String, "boolean")
+                let amount = try XCTUnwrap(other.optionalFields["amountDb"]?.schema)
+                XCTAssertEqual(amount["type"] as? String, "integer")
+                XCTAssertEqual(amount["minimum"] as? Int, 3)
+                XCTAssertEqual(amount["maximum"] as? Int, 24)
             } else if name == "lumaBeat.set" {
                 // Music lights can change one setting without resetting the others.
                 XCTAssertEqual(other.kind, "action")
