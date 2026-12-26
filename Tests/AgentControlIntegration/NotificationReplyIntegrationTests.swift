@@ -1540,6 +1540,12 @@ import SwiftUI
                 XCTAssertEqual(other.optionalFields["room"]?.schema["type"] as? String, "string")
                 XCTAssertEqual(other.optionalFields["leadMs"]?.schema["minimum"] as? Int, -200)
                 XCTAssertEqual(other.optionalFields["leadMs"]?.schema["maximum"] as? Int, 400)
+            } else if name == "timer.stop" {
+                XCTAssertEqual(other.kind, "action")
+                XCTAssertTrue(other.fields.isEmpty)
+                XCTAssertEqual(other.optionalFields.keys.sorted(), ["name"])
+                XCTAssertEqual(other.optionalFields["name"]?.schema["type"] as? String, "string")
+                XCTAssertEqual(other.optionalFields["name"]?.schema["maxLength"] as? Int, 32_768)
             } else if name == "video.control" {
                 XCTAssertEqual(other.optionalFields.keys.sorted(), ["seconds"])
                 XCTAssertEqual(other.optionalFields["seconds"]?.schema["minimum"] as? Int, 1)
