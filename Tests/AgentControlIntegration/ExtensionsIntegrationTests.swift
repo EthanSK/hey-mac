@@ -445,6 +445,11 @@ import XCTest
     }
 
     func testEveryCommandHasOneHomeAndMixedCommandsStayIndependent() throws {
+        let sections = CommandSection.choices
+        for (first, next) in [(HomeIntegration.codex.section, HomeIntegration.modelBar.section),
+                              (HomeIntegration.hue.section, .lighting)] {
+            XCTAssertEqual(sections.dropFirst(try XCTUnwrap(sections.firstIndex(of: first)) + 1).first, next)
+        }
         let all = HomeIntegration.allCases.flatMap(\.commands) + MacCommandGroup.allCases.flatMap(\.commands)
         XCTAssertEqual(all.map(\.id).sorted(), HomeCommand.all.map(\.id).sorted())
         XCTAssertEqual(all.first?.slots.first, .wakePhrase)
@@ -902,6 +907,11 @@ import XCTest
 
     func testLightsActionPreservesLightCueAndMicLightIntents() throws {
         let forms = MicLightAction.switches
+        for phrase in ["Pause Lights Action", "Lights Action pause", "Resume Lights Action", "Lights Action resume"] {
+            let action = try XCTUnwrap(forms.first { $0.words == phrase })
+            XCTAssertEqual(action.target, phrase.lowercased().contains("resume") ? .resume : .pause)
+            XCTAssertTrue(action.pattern.acceptsSpecificTarget)
+        }
         XCTAssertEqual(Set(forms.map { PhraseList.key($0.words) }).count, forms.count)
         for old in forms where old.words.lowercased().contains("mic light") && !old.words.contains("Codex mic light") {
             for name in ["Lights Action", "Light Cue"] {
@@ -1232,6 +1242,32 @@ import XCTest
         XCTAssertEqual(rooms.state,.confirmed)
         client.disconnected()
         XCTAssertFalse(client.canEnable)
+    }
+
+    func testSharedAudioInIntegrationsWithoutOpeningAWindow() async throws {
+        let model = try fixture()
+        let saved = UserDefaults.standard.object(forKey: CodexCommandEcho.preference)
+        defer { UserDefaults.standard.set(saved, forKey: CodexCommandEcho.preference) }
+        model.ignoreCodexCommands = true
+        for scheme in [ColorScheme.light, .dark] {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 930),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let view = NSHostingView(rootView: Form { SharedAudioSettings(model: model) }
+                .hchatForm().environment(\.colorScheme, scheme))
+            window.contentView = view
+            for _ in 0..<5 { view.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(16)) }
+            XCTAssertFalse(window.isVisible)
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            if let dir = ProcessInfo.processInfo.environment["HCHAT_COMMAND_SETTINGS_CAPTURE_DIR"] {
+                let name = scheme == .dark ? "audio-dark.png" : "audio-light.png"
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            }
+        }
+        await model.notificationReplies.shutdown()
     }
 
     func testTimerSectionRendersInBothAppearances() async throws {

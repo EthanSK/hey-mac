@@ -45,6 +45,8 @@ import Foundation
     static let repliesPreference = "pauseVideoDuringCodexReplies"
     static let quietPreference = "videoResumeQuietMilliseconds"
     let monitor = VideoSpeechMonitor()
+    let echo = CodexCommandEcho()
+    private var pauseForReplies = false
     private let replyReader: () -> any VideoReplyReading
     private var replyTask: Task<Void, Never>?
     private var replyCall: String?
@@ -114,9 +116,14 @@ import Foundation
         let reader = replyReader()
         replyTask = Task { [weak self] in
             while !Task.isCancelled, let delay = self?.quietMilliseconds {
-                let value = await reader.read(quietMilliseconds: delay)
+                let detecting = self?.pauseForReplies == true
+                let (value, frame) = await reader.sample(quietMilliseconds: delay, detectSpeech: detecting, needReference: self?.echo.call == identifier)
                 guard !Task.isCancelled, let self, self.replyCall == identifier else { return }
-                self.observeReply(value)
+                if self.echo.call == identifier {
+                    if let frame { self.echo.reference(frame) }
+                    if value == .unavailable { self.echo.unavailable() }
+                }
+                if detecting && self.pauseForReplies { self.observeReply(value) }
                 try? await Task.sleep(for: .seconds(VideoSpeechDetector.hopSeconds))
             }
         }
@@ -149,9 +156,24 @@ import Foundation
     // restarting. Anything he turns off stops here at once. Found and fixed by Claude Opus 5.6.
     func follow(_ listener: SpeechListener, listening: Bool, recovering: Bool = false, enabled: Bool,
                 hasVideoCommand: Bool, reduce: Bool, replyCall: String? = nil, uncertainCall: Bool = false,
-                quietMilliseconds: Int = VideoSpeechDetector.defaultQuietMilliseconds) {
+                quietMilliseconds: Int = VideoSpeechDetector.defaultQuietMilliseconds,
+                filterCall: String? = nil) {
         self.quietMilliseconds = quietMilliseconds
-        followReplies(hasVideoCommand ? replyCall : nil, uncertain: hasVideoCommand && uncertainCall)
+        // One private Codex reader for both features. Filtering alone never
+        // pauses a video or keeps a previous pause alive. — GPT-6.3 Astra
+        let pausing = hasVideoCommand && (replyCall != nil || uncertainCall)
+        if pausing != pauseForReplies {
+            replyActive = false
+            replyMissing = false
+            replyManual = false
+            monitor.setReply(nil)
+        }
+        pauseForReplies = pausing
+        echo.follow(listening ? filterCall : nil)
+        followReplies((hasVideoCommand ? replyCall : nil) ?? echo.call, uncertain: hasVideoCommand && uncertainCall)
+        listener.onCommandMicrophone = echo.call == nil ? nil : { [weak self] buffer, time, gap in
+            self?.echo.microphone(buffer, end: time, gap: gap)
+        }
         defer { reconcile() }
         let continuing = recovering && running
         let inactive: String?
@@ -203,8 +225,8 @@ import Foundation
     }
 
     func manualControl() {
-        guard running || replyCall != nil || replyActive else { return }
-        replyManual = replyCall != nil || replyActive
+        guard running || (pauseForReplies && replyCall != nil) || replyActive else { return }
+        replyManual = (pauseForReplies && replyCall != nil) || replyActive
         replyActive = false
         generation = UUID()
         evidence.reset(at: ProcessInfo.processInfo.systemUptime, manualControl: true)

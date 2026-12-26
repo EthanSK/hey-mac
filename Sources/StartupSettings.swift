@@ -8,11 +8,8 @@ struct VoiceStartupSettingsRow: View {
     @State private var open = false
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Codex Model Bar · Voice startup").fontWeight(.medium)
-                Text("Automatic model and reasoning need Codex Model Bar and Accessibility. Speed uses the Voice startup skill.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.fixedSize(horizontal: false, vertical: true)
+            Text("Codex Model Bar · Voice startup").fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            CommandInfoButton(title: "Voice startup", detail: "Automatic model and reasoning need Codex Model Bar and Accessibility. Speed uses the Voice startup skill.")
             Spacer(minLength: 0)
             CommandSettingsButton(title: "Voice startup") { open = true }
                 .accessibilityIdentifier("voiceStartupSettings")

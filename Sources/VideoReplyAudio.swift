@@ -1,10 +1,17 @@
 import SoundpostClient
+import CoreAudio
 import Foundation
 
 // Ethan's “while Codex speaks” follows speech in Codex's own output during
 // a confirmed call. Never take a reply signal from the Mac mix. — GPT-6.3 Astra
 protocol VideoReplyReading: Sendable {
-    func read(quietMilliseconds: Int) async -> VideoReplyObservation
+    func sample(quietMilliseconds: Int, detectSpeech: Bool, needReference: Bool) async -> (VideoReplyObservation, VideoReplyFrame?)
+}
+
+struct VideoReplyFrame: Sendable {
+    let left: [Float], right: [Float]
+    let gap: Bool
+    let end: Double
 }
 
 enum VideoReplyObservation: Sendable, Equatable {
@@ -62,19 +69,67 @@ struct ReplySignal {
     }
 }
 
+// The activity feed cannot compare waveforms. Only the optional local
+// echo matcher needs the reference samples, which stay inside Hey Mac.
 actor VideoReplyAudio: VideoReplyReading {
     private var feed: PlaybackFeed?
     private var signal = ReplySignal()
-    private func update(_ frame: [String:Any]) {
-        signal.accept(frame)
+    private func update(_ frame: [String:Any]) { signal.accept(frame) }
+    private var tap: VideoSpeechTap?
+    private var helper: AudioObjectID?
+    private var nextCheck = 0.0
+    private var lastFrame = 0.0
+    private var detector = VideoReplyDetector()
+
+    static func audioHelper() -> AudioObjectID? {
+        guard let app = VoiceBridge.currentApplication(), let path = app.bundleURL?.path else { return nil }
+        let pid = app.processIdentifier
+        let matches = VoiceClarityDiscovery.voiceHelpers(codexPID: pid, codexBundlePath: path,
+            processes: VoiceClarityHAL.processes(codexPID: pid, spotifyPID: nil))
+        guard matches.count == 1, let process = matches.first, process.object != kAudioObjectUnknown else { return nil }
+        return process.object
     }
-    func read(quietMilliseconds: Int) -> VideoReplyObservation {
-        guard !Task.isCancelled else { return .unavailable }
+
+    func sample(quietMilliseconds: Int, detectSpeech: Bool, needReference: Bool) -> (VideoReplyObservation, VideoReplyFrame?) {
+        guard !Task.isCancelled else { return (.unavailable, nil) }
+        let now = ProcessInfo.processInfo.systemUptime
         if feed == nil {
             feed = PlaybackFeed(operation: "activity", options: [:]) { [weak self] frame in
                 Task { await self?.update(frame) }
             }
         }
-        return signal.value(at: ProcessInfo.processInfo.systemUptime, quietMilliseconds: quietMilliseconds)
+        let shared = signal.value(at:now,quietMilliseconds:quietMilliseconds)
+        guard needReference else {
+            if tap != nil { tap=nil; helper=nil; detector.interrupt(); nextCheck=0 }
+            return (detectSpeech ? shared : .collecting,nil)
+        }
+        if now >= nextCheck {
+            let current = Self.audioHelper()
+            if current != helper {
+                tap = nil
+                helper = current
+                detector.interrupt()
+            }
+            if let current, tap == nil, !Task.isCancelled {
+                let input = VideoSpeechTap()
+                if input.start(.codex(current)) {
+                    tap = input
+                    lastFrame = now
+                }
+            }
+            nextCheck = now + (tap == nil ? 2 : 1)
+        }
+        guard let tap else { return (detectSpeech ? shared : .unavailable, nil) }
+        if let frame = tap.reference.takeReply() {
+            lastFrame = now
+            guard detectSpeech else { detector.interrupt(); return (.collecting, frame) }
+            if shared != .unavailable { detector.interrupt(); return (shared,frame) }
+            let value = detector.consume((frame.left, frame.right, frame.gap), quietMilliseconds: quietMilliseconds)
+            return (value, frame)
+        }
+        guard now - lastFrame > 0.3 else { return (.collecting, nil) }
+        self.tap = nil
+        detector.interrupt()
+        return (.unavailable, nil)
     }
 }

@@ -126,14 +126,15 @@ import SwiftUI
 struct VideoReductionSetting: View {
     @ObservedObject var model: GateModel
     var body: some View {
-        Toggle("Ignore Mac audio when listening for speech", isOn: $model.reduceMacAudioDuringVoice)
+        HStack(spacing: 6) {
+            Toggle("Ignore Mac audio when listening for speech", isOn: $model.reduceMacAudioDuringVoice)
             .toggleStyle(.checkbox)
             .accessibilityIdentifier("reduceMacAudioDuringVoice")
             .help("Filter sound from your Mac out of the microphone check for automatic video pauses.")
-        Text(model.reduceMacAudioDuringVoice
-             ? "Filters matching Mac playback out of the microphone check. Other nearby voices can still pause a video."
-             : "Video dialogue can trigger a pause. Turn this on to compare the mic with Mac audio.")
-            .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
+            CommandInfoButton(title: "Ignore Mac audio when listening for speech", detail: model.reduceMacAudioDuringVoice
+                ? "Filters matching Mac playback out of the microphone check for automatic video pauses. Other nearby voices can still pause a video."
+                : "Video dialogue can trigger a pause. Turn this on to compare the mic with Mac audio.")
+        }
     }
 }
 

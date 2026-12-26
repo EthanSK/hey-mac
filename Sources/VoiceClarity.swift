@@ -313,17 +313,16 @@ struct VoiceClaritySettingsSection: View {
                             .accessibilityIdentifier("voiceClarity")
                             .help("Gently adjust Codex speech frequencies on its current output. Turning this off releases Hey Mac's audio path.")
                     }
-                    Text("Gently lifts speech frequencies in Codex Voice audio. Audio stays on this Mac and is never saved.")
-                        .font(.caption).foregroundStyle(.secondary)
                     DisclosureGroup("Frequency changes") { VoiceClarityResponseView() }
                         .help("Show the frequencies and levels used by the speech equalizer.")
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Only during music playback", isOn: $clarity.duringMusicOnly)
+                    HStack(spacing: 6) {
+                        Toggle("Only during music playback", isOn: $clarity.duringMusicOnly)
                         .disabled(!clarity.enabled).accessibilityIdentifier("voiceClarityDuringMusic")
                     .help(clarity.enabled ? "Adjust speech only while music or other audio plays on the same output." : "Turn on Improve Codex Voice clarity first.")
-                    Text("When on, waits for Spotify playback or other audio on the same output as Voice. The audio check doesn't identify music.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        CommandInfoButton(title: "Only during music playback", detail: "When on, waits for Spotify playback or other audio on the same output as Voice. The audio check doesn't identify music.")
+                    }
                 }
                 if let message = Self.message(clarity.status) {
                     Text(message).foregroundStyle(clarity.status == .failed || clarity.status == .cleanupPending ? Color.red : Color.secondary)

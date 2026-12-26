@@ -368,6 +368,7 @@ struct CommandRecognitionContext {
     // prefix must not turn the same recording into permission; another command or
     // a genuinely later recording remains independent. — GPT-6.1 Sol
     func rejected(_ range: Range<Int>, key: String) -> Bool {
+        guard claims.contains(where: { $0.rejectionKey == key }) else { return false }
         let audio = audioRange(range)
         let words = PhraseMatcher.words(text)
         return claims.contains { claim in
@@ -391,7 +392,7 @@ struct CommandRecognitionContext {
            let first = claims.firstIndex(where: { $0.rejectionKey != nil }) { claims.remove(at: first) }
         return true
     }
-    private func audioRange(_ range: Range<Int>) -> ClosedRange<Double>? {
+    func audioRange(_ range: Range<Int>) -> ClosedRange<Double>? {
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= spans.count,
               range.allSatisfy(hasMeasuredTiming), let firstEnd = hostWordEnds[range.lowerBound],
               let end = hostWordEnds[range.upperBound - 1] else { return nil }

@@ -80,6 +80,7 @@ import Foundation
     // This port cannot authorize reply capture, submission, or Voice control. — GPT-6.1 Sol; GPT-6.3 Astra
     var currentDismissalReadiness: (() -> Readiness)?
     var commandForms: () -> NotificationReplyCore.Commands = { .init() }
+    var ignoreEcho: ((NotificationReplyControl, ClosedRange<Double>) -> Bool)?
     var sentenceTrial: ((String, CommandRejectionWords.Match, UUID, Range<Int>, ClosedRange<Double>) -> Void)?
     var commandRejectionWords: () -> CommandRejectionWords = { .init() }
     var commandQuietSeconds: () -> Double = { 0 }
@@ -557,6 +558,14 @@ import Foundation
         guard !session.rejectedControls.contains(where: {
             $0.control == candidate.control && $0.clock == clock && SpeechOccurrenceTimings.overlaps($0.audio, audio)
         }) else { return .reject }
+        // Notification words are mapped to uptime in NotificationReplySpeech.
+        // Never compare the recognizer's relative clock to the speaker. — GPT-6.3 Astra
+        if measured, let first = span.first, let last = span.last, first.start <= last.end,
+           ignoreEcho?(candidate.control, first.start...last.end) == true {
+            session.rejectedControls.append(.init(control: candidate.control, clock: clock, audio: audio))
+            if session.rejectedControls.count > 64 { session.rejectedControls.removeFirst() }
+            return .reject
+        }
         let rule = settings.entry(for: key)
         var breaks = Set<Int>()
         if rule.sentence.isActive {

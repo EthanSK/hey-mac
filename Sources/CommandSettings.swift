@@ -20,7 +20,7 @@ struct CommandSettingsHost: ViewModifier {
             set: { if $0 == nil { model.closeCommandSettings(from: origin) } }),
             onDismiss: { model.closeCommandSettings(from: origin) }) { request in
                 if request.command == .speakerOutput {
-                    SpeakerOutputEditor(initial: model.speakerOutputSettings,
+                    SpeakerOutputEditor(initial: model.speakerOutputSettings, manager: model,
                         otherPatterns: model.speakerOutputConflictingPhrases,
                         literalPhrases: (model.customCommands ?? []).flatMap(\.phrases),
                         initialEnabled: model.commandAvailability.isEnabled(.speakerOutput),
@@ -215,13 +215,56 @@ struct CommandRejectionWordsEditor: View {
 enum CommandTimingCopy {
     static let title = "Sentence timing"
     static let commandHelp = "Choose when you need to pause around this command."
-    private static let startHelp = "Also pause before Go back, Zoom in, Speak, Speak again and commands that open apps, switch apps or size windows."
+    private static let startHelp = "Also pause before Go back, Zoom in, Speak, Speak again, commands that pause or resume all of Lights Action, and commands that open apps, switch apps or size windows."
     static let appHelp = "Wait for a pause after commands. " + startHelp
     static let loadFailure = "Command timing settings couldn’t be read. Saved choices have been kept."
     static var detail: String {
         let gap = CommandEnding.threshold.formatted(.number.precision(.fractionLength(1)))
         let videoGap = CommandEnding.videoBackGap.formatted(.number.precision(.fractionLength(1)))
         return "Usually, pause for \(gap) seconds after the full command. Include any name, number or duration. If you keep talking, Hey Mac skips it.\n\n\(startHelp) This helps ignore phrases like “as we zoom in”. Choose Before and after for any command that runs too easily.\n\nYou can chain complete commands together. During video, most commands need no pause. Before and after still applies, and Go back waits \(videoGap) seconds at the end."
+    }
+}
+
+/// A built-in keeps its saved settings. Only the existing availability store
+/// decides what appears on Home and what recognition accepts. — GPT-6.3 Astra
+struct BuiltInCommandButton: View {
+    @ObservedObject var model: GateModel
+    let item: BuiltInCommand
+    var compact = false
+    var hasDraft = false
+    @DismissSettings private var dismiss
+    @State private var confirming = false
+
+    var body: some View {
+        let restore = model.commandAvailability.removedIDs.contains(item.id)
+        let title = restore ? "Restore command" : "Remove command"
+        Button {
+            if restore { change(true) }
+            else { confirming = true }
+        } label: {
+            let icon = restore ? "arrow.uturn.backward" : "minus.circle"
+            if compact { Image(systemName: icon).frame(width: 19, height: 19) }
+            else { Label(title, systemImage: icon).fixedSize() }
+        }
+        .accessibilityIdentifier((restore ? "restore." : "remove.") + item.id)
+        .accessibilityLabel(title + " · " + item.title)
+        .disabled(hasDraft)
+        .help(hasDraft ? "Save or discard your changes first." : restore
+              ? "Restore this command with its saved phrases and settings."
+              : "Remove this command from Home and stop listening for its phrases. Keep its settings.")
+        .alert("Remove \(item.title)?", isPresented: $confirming) {
+            Button("Cancel", role: .cancel) {}.help("Keep this command on Home.")
+            Button("Remove command", role: .destructive) { change(false) }
+                .help("Stop listening for this command. Keep its phrases and settings.")
+        } message: {
+            Text("Hey Mac will stop listening for this command. Use the return arrow on its group to restore it with your settings.")
+        }
+    }
+
+    private func change(_ enabled: Bool) {
+        guard !hasDraft else { return }
+        model.setBuiltIn(item, enabled: enabled)
+        if !compact { dismiss() }
     }
 }
 
@@ -232,7 +275,7 @@ struct CommandEnabledToggle: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Enabled", isOn: $isOn)
                 .toggleStyle(.checkbox)
-                .help("Listen for this command’s phrases. Use its group menu on Home to remove it from the list.")
+                .help("Listen for this command’s phrases. Keep its settings when turned off.")
                 .accessibilityIdentifier(command.id + "Enabled")
             if !isOn {
                 Text("Hey Mac ignores this command. You can turn it back on in More Settings under Disabled Commands.")
@@ -351,7 +394,7 @@ struct DisabledCommandsSection: View {
         Section("Disabled Commands", symbol: "pause.circle.fill") {
             let removed = CommandSection.allBuiltIns.filter { model.commandAvailability.disabledIDs.contains($0.id) }
             if removed.isEmpty {
-                Text("No commands removed. Use the menu beside a group on Home to remove a built-in command.").foregroundStyle(.secondary)
+                Text("No commands removed. To remove a command, open its settings on Home.").foregroundStyle(.secondary)
                     .accessibilityIdentifier("disabledCommandsEmpty")
             } else {
                 Menu {
