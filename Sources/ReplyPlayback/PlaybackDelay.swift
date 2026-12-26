@@ -97,46 +97,89 @@ struct CodexBoost:Equatable {
 
 // Ethan's “while Codex is speaking” means audio at playback time, not
 // call presence or audio waiting in the Codex delay. One callback writes
-// this summary per tap. Never mix the channels (anti-phase speech), store
-// speech, or let a single click hold down Spotify. — GPT-6.3 Astra
+// this summary per tap. Never mix the channels (anti-phase speech) or store
+// speech. — GPT-6.3 Astra
+//
+// “Maybe we just ignore like tiny little blips ... so little blips don't cause
+// that dip in volume, which lasts for so long.” ChatGPT's own mute and unmute
+// tones are audible for 20-40 ms, but 10 ms was enough to hold Spotify down for
+// 1.2 s. Now only about 100 ms of sound counts as speech. Each quiet window takes
+// back half of what a loud one adds, so the gaps inside a word survive while
+// well-spaced tones fade out. The check never delays or changes the reply.
+// “I don't want to like cut off actual voice.” — Claude Opus 5.6
 final class ReplyActivity: @unchecked Sendable {
     // Leave room for “natural speaking gaps” between clauses. Each audible
     // block moves the same deadline, so no earlier phrase can restore Spotify
     // over a later one. This holds the gain, never the audio. — GPT-6.3 Astra
     static let quietHoldNS:UInt64 = 1_200_000_000
-    private let window:Int
+    // Over twice the longest tone measured. At 120 ms a generated “up” was missed,
+    // and every reply starts under full-volume music for this long.
+    static let speechNS:UInt64 = 100_000_000
+    // A sound that starts just inside the hold may be the next phrase. Wait for
+    // it to prove itself instead of fading up and straight back down. However
+    // many blips arrive, they can only add this once. — Claude Opus 5.6
+    static let undecidedNS:UInt64 = 200_000_000
+    private let window:Int,windowNS:UInt64=5_000_000
+    private let frameNS:Double
+    private let enough:Int
+    // Audio callback only.
     private var sum:Float=0,framesLeft:Int
-    private var loud=false
+    private var evidence=0,measured=0,expected:UInt64=0
+    // Even while listening, odd while not. Only the control queue writes this and
+    // only the callback writes the rest, so a callback already running when
+    // listening stops can't leave its sound behind for the next session.
+    private let session=Atomic<Int>(0)
     private let last=Atomic<UInt64>(0)
-    private let listening=Atomic<Bool>(true)
+    private let spokeIn=Atomic<Int>(-1)
+    private let undecided=Atomic<Bool>(false)
     func accept(_ value:Bool) {
-        listening.store(value,ordering:.releasing)
-        if !value {last.store(0,ordering:.releasing)}
+        let current=session.load(ordering:.relaxed)
+        if (current%2==0) != value {session.store(current+1,ordering:.releasing)}
     }
     init(rate:Double){
         window=max(1,Int(rate*0.005))
         framesLeft=window
+        frameNS=1_000_000_000/rate
+        enough=2*Int(Self.speechNS/windowNS)
     }
     func measure(_ left:UnsafePointer<Float>,_ right:UnsafePointer<Float>,stride:Int,frames:Int,
                  now:UInt64=DispatchTime.now().uptimeNanoseconds){
-        guard listening.load(ordering:.acquiring) else{loud=false;framesLeft=window;sum=0;return}
-        var active=false
+        let listening=session.load(ordering:.acquiring)
+        guard listening%2==0 else{return}
+        if listening != measured {measured=listening;evidence=0;framesLeft=window;sum=0}
+        // Callbacks can stop while nothing plays. Count the missing time as quiet,
+        // or two tones a minute apart would look like one long sound.
+        if now>expected {evidence=max(0,evidence-Int(min((now-expected)/windowNS,UInt64(enough))))}
+        expected=now+UInt64(Double(frames)*frameNS)
+        var sound=false,speech=false
         for i in 0..<frames {
             let l=left[i*stride],r=right[i*stride]
             sum+=l*l+r*r
             framesLeft-=1
             if framesLeft==0 {
-                let above=sum.isFinite && sum>Float(window)*0.00001 // −53 dB stereo RMS
-                if above && loud {active=true}
-                loud=above;sum=0;framesLeft=window
+                if sum.isFinite && sum>Float(window)*0.00001 { // −53 dB stereo RMS
+                    sound=true
+                    evidence=min(enough,evidence+2)
+                    if evidence==enough {speech=true}
+                } else if evidence>0 {evidence-=1}
+                sum=0;framesLeft=window
             }
         }
-        if active {last.store(now,ordering:.releasing)}
+        if speech {
+            undecided.store(false,ordering:.releasing)
+            last.store(now,ordering:.releasing)
+            spokeIn.store(listening,ordering:.releasing)
+        } else if evidence==0 {
+            undecided.store(false,ordering:.releasing)
+        } else if sound && spokeIn.load(ordering:.relaxed)==listening && now<=last.load(ordering:.relaxed)+Self.quietHoldNS {
+            undecided.store(true,ordering:.releasing)
+        }
     }
     func deadline(since start:UInt64)->UInt64 {
-        guard listening.load(ordering:.acquiring) else{return 0}
+        guard spokeIn.load(ordering:.acquiring)==session.load(ordering:.acquiring) else{return 0}
         let t=last.load(ordering:.acquiring)
-        return t != 0 && t>=start ? t+Self.quietHoldNS:0
+        guard t>=start else{return 0}
+        return t+Self.quietHoldNS+(undecided.load(ordering:.acquiring) ? Self.undecidedNS:0)
     }
 }
 
