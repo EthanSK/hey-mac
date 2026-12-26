@@ -927,6 +927,37 @@ import XCTest
         _ = await model.commandFixtureTeardown()
     }
 
+    func testUnsilencedUsesTheExistingSpeakerTimingAndOneOccurrence() async throws {
+        let effects = Effects(), model = try model(effects, timing: true)
+        var runs: [String] = []
+        XCTAssertTrue(model.recordCommandFixtureDispatch { action, _, _ in runs.append(action) })
+        _ = try XCTUnwrap(model.armCommandFixtureIsolation())
+        model.soundEffects = false
+        model.commandFixtureRunningModel(.nemotron560)
+        model.similarPhrases = true
+        for suffix in ["", "voice", "speaker", "chat", "later"] {
+            runs.removeAll()
+            let now = Diagnostics.now
+            var words: [SpeechOccurrenceTimings.Span] = [("unsilenced", 1, 1.2)]
+            XCTAssertTrue(model.commandFixtureFrame("unsilenced", reset: true, timings: words,
+                capturedAt: now, inputAudioTime: 1.2, liveDeadline: now + 3))
+            XCTAssertTrue(runs.isEmpty, "Wait for the normal gap or a target")
+            if !suffix.isEmpty {
+                words.append((suffix, 1.25, 1.45))
+                XCTAssertTrue(model.commandFixtureFrame("unsilenced " + suffix, timings: words,
+                    capturedAt: now, inputAudioTime: 1.45, liveDeadline: now + 3))
+            }
+            await model.commandFixtureEndingTask?.value
+            let expected = suffix == "later" ? [] : ["unsilenceSpeakers"]
+            XCTAssertEqual(runs, expected, suffix)
+            XCTAssertTrue(model.commandFixtureFrame(words.map(\.word).joined(separator: " ") + ".", timings: words,
+                finalized: true, capturedAt: now, inputAudioTime: 1.85, liveDeadline: now + 3))
+            XCTAssertEqual(runs, expected, "Republishing the same audio must not toggle again")
+        }
+        XCTAssertEqual(model.commandFixtureListenerStarts, 0)
+        _ = await model.commandFixtureTeardown()
+    }
+
     func testShortPluralCannotStealAnExtendedChannelRequest() async throws {
         let effects = Effects(), model = try model(effects, timing: true)
         var runs: [String] = []

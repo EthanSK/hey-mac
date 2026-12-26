@@ -62,7 +62,9 @@ private final class RecordingPhraseDefaults: UserDefaults {
                 check(actions == [expected], "Only the intended audio action accepts " + utterance)
             }
         }
-        seeded[.unsilencePhrase]?.removeAll { $0 == "Unsilent speaker" }
+        check(seeded[.unsilencePhrase]?.filter { $0 == "Unsilenced" }.count == 1,
+              "Fresh profiles have exactly one standalone past-tense restore")
+        seeded[.unsilencePhrase]?.removeAll { ["Unsilent speaker", "Unsilenced"].contains($0) }
         seeded[.silentPhrase] = nil
         check(seeded[.silencePhrase]?.filter { $0 == "Silence" }.count == 1,
               "Standalone Silence ships as one editable speaker phrase")
@@ -72,10 +74,36 @@ private final class RecordingPhraseDefaults: UserDefaults {
         PhraseList.seedDefaults(in: savedDefaults)
         check(PhraseList.decode(savedDefaults.object(forKey: PhraseList.defaultsKey))[.wakePhrase] == nil, "Removing a seeded row is respected on later launches")
         check(!(PhraseList.decode(savedDefaults.object(forKey: PhraseList.defaultsKey))[.unsilencePhrase] ?? []).contains("Unsilent speaker"), "Deleting one of the editable speaker phrases survives the next launch")
+        func restoreRows() -> [String] {
+            PhraseList.decode(savedDefaults.object(forKey: PhraseList.defaultsKey))[.unsilencePhrase] ?? []
+        }
+        check(!restoreRows().contains("Unsilenced"), "A deleted Unsilenced stays deleted")
         func silenceRows() -> [String] {
             PhraseList.decode(savedDefaults.object(forKey: PhraseList.defaultsKey))[.silencePhrase] ?? []
         }
         check(!silenceRows().contains("Silence"), "The next launch preserves a deliberate deletion")
+        for existing in [["Unsilence", "My phrase"], ["Unsilence", "Un-silenced"], ["My phrase"]] {
+            savedDefaults.removePersistentDomain(forName: suite)
+            savedDefaults.set(true, forKey: "codexVoiceSpeakerRestorePhrases20261124")
+            savedDefaults.set(["unsilencePhrase": existing], forKey: PhraseList.defaultsKey)
+            PhraseList.seedDefaults(in: savedDefaults)
+            PhraseList.seedDefaults(in: savedDefaults)
+            let additions = restoreRows().filter { PhraseList.key($0) == "unsilenced" }
+            check(restoreRows().starts(with: existing) && additions.count == (existing.contains("Unsilence") ? 1 : 0),
+                  "Keep an existing alias, respect a removed bare form and add the inherited form once")
+        }
+        savedDefaults.removePersistentDomain(forName: suite)
+        PhraseList.seedDefaults(in: savedDefaults, customPhrases: nil)
+        check(!restoreRows().contains("Unsilenced"), "Defer while custom ownership is unknown")
+        PhraseList.seedDefaults(in: savedDefaults, customPhrases: ["UNSILENCED!"])
+        check(!restoreRows().contains("Unsilenced"), "A saved script keeps the exact words")
+        savedDefaults.removePersistentDomain(forName: suite)
+        savedDefaults.set(["zoomInPhrase": ["Unsilenced"]], forKey: "phraseDictionaries")
+        PhraseList.seedDefaults(in: savedDefaults)
+        check(!restoreRows().contains("Unsilenced"), "Do not take a spelling from another command")
+        savedDefaults.removePersistentDomain(forName: suite)
+        PhraseList.seedDefaults(in: savedDefaults, conflictsWithSpeaker: { $0.text == "Unsilenced" })
+        check(!restoreRows().contains("Unsilenced"), "Keep a user's named speaker")
         for existing in [[], ["Silence"], ["My phrase"]] {
             savedDefaults.removePersistentDomain(forName: suite)
             savedDefaults.set(true, forKey: "speakerSpeakPhrase20261219")

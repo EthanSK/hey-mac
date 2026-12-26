@@ -607,6 +607,28 @@
       }
     },
     {
+      "id": "UNSPK-03",
+      "slot": "unsilencePhrase",
+      "polarity": "positive",
+      "text": "Unsilenced",
+      "final": true,
+      "highlight": [
+        "Unsilenced"
+      ],
+      "tags": [
+        "alias"
+      ],
+      "expect": {
+        "owner": "fixed",
+        "dispatch": [
+          "unsilenceSpeakers"
+        ],
+        "ranges": [
+          "0..<1"
+        ]
+      }
+    },
+    {
       "id": "UNSPK-N1",
       "slot": "unsilencePhrase",
       "polarity": "positive",

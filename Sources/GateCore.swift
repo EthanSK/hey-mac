@@ -807,6 +807,8 @@ enum PhraseList {
     static let tapAppDefaultKey = "tapAppDefault20261225"
     static let outputVolumeShortPhraseDefaultsKey = "outputVolumeShortPhrase20261207"
     private static let speakerSpeakDefaultsKey = "speakerSpeakPhrase20261219"
+    private static let speakerUnsilencedDefaultsKey = "speakerUnsilencedPhrase20261226"
+    static let unsilenced = "Unsilenced"
     private static let windowDirectionDefaultsKey = "windowDirectionDefaults20261224"
     private static let minimizeAppDefaultsKey = "minimizeAppDefault20261225"
     private static let hueShortDefaultsKey = "hueLightShortPhrases20261224"
@@ -895,6 +897,9 @@ enum PhraseList {
             // also works with alternate spellings off, and can be removed without
             // changing “Speak again”. The Voice microphone has a separate owner.
             (speakerSpeakDefaultsKey, [(.unsilencePhrase, ["Speak"])]),
+            // Ethan’s “unsilence with a D on the end” also works on its own with spellings off.
+            // Keep it on the same speaker action so a revised target cannot toggle twice. — GPT-6.3 Astra
+            (speakerUnsilencedDefaultsKey, [(.unsilencePhrase, [unsilenced])]),
             // Ethan's standalone “Silence” is speaker-only, the counterpart to “Speak”. — GPT-6.3 Astra
             (speakerSilenceDefaultsKey, [(.silencePhrase, ["Silence"])]),
             ("switchInputPhrases20261203", [(.switchInputPhrase, ["Switch input"])]),
@@ -918,13 +923,17 @@ enum PhraseList {
                 let phrases = [slot.savedValue(in: defaults)] + (rows[slot] ?? [])
                 return phrases + phrases.flatMap { dictionaries[slot.spellingKey(for: $0)] ?? [] }
             }.map(key))
-            if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey].contains(batch.key) {
+            if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerUnsilencedDefaultsKey,
+                speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey].contains(batch.key) {
                 // An existing custom script keeps its exact phrase. Unknown custom-file state
                 // defers this batch until the normal loader can establish those owners.
                 guard let customPhrases else { continue }
                 seen.formUnion(customPhrases.map(key))
             }
             for (slot, phrases) in batch.additions where slot.isDefault(slot.savedValue(in: defaults)) {
+                // Removing the bare form is a choice to keep the explicit targets. — GPT-6.3 Astra
+                if batch.key == speakerUnsilencedDefaultsKey,
+                   !(rows[slot] ?? []).contains(where: { key($0) == "unsilence" }) { continue }
                 // The two speaker trigger families share a panel. Respect a customized primary in either.
                 if slot.action == .silenceSpeakers && !slot.action.slots.allSatisfy({ $0.isDefault($0.savedValue(in: defaults)) }) { continue }
                 // Switch app and Open app also share one panel.
@@ -1750,7 +1759,7 @@ struct PhrasePattern: Equatable {
     func isBareSpeakerRestore(_ words: ArraySlice<String>) -> Bool {
         guard slot == .unsilencePhrase else { return false }
         let spoken = words.joined()
-        return ["unmute", "unsilence", "unmutes", "unsilences"].contains(spoken)
+        return ["unmute", "unsilence", "unmutes", "unsilences", PhraseList.unsilenced.lowercased()].contains(spoken)
     }
     func matches(in tokens: [String], timings: [(word: String, start: Double, end: Double)]? = nil, forReservation: Bool = false,
                  commandContinuation: (Range<Int>) -> Bool = { _ in false }, startingAt: Int = 0) -> [(start: Int, end: Int)] {

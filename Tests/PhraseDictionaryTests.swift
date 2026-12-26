@@ -270,6 +270,22 @@ import Foundation
                       "A complete timed restore retains spelling mode \(similar): " + phrase)
             }
         }
+        for similar in [false, true] {
+            for timed in [false, true] {
+                for text in ["Unsilenced", "UNSILENCED.", "Un-silenced", "Unsilence"] {
+                    check(detectedAudio(text, finalized: true, timed: timed, similar: similar) == [.unsilenceSpeakers],
+                          "Only the speaker restore owns the standalone phrase: " + text)
+                }
+                check(detectedAudio("Silence", finalized: true, timed: timed, similar: similar) == [.silenceSpeakers],
+                      "Standalone Silence still belongs to the opposite speaker action")
+                check(detectedAudio("Unsilencedly", finalized: true, timed: timed, similar: similar).isEmpty,
+                      "The standalone spelling retains a whole-word boundary")
+            }
+        }
+        for text in ["Unsilenced Voice", "Unsilenced Chat", "Unsilenced speaker", "Unsilenced the speakers"] {
+            check(detectedAudio(text, finalized: true, timed: true, similar: true) == [.unsilenceSpeakers],
+                  "The complete target restores only the Voice speaker once: " + text)
+        }
         let speakSuite = "HChatSpeakAgain-" + UUID().uuidString
         let speakDefaults = UserDefaults(suiteName: speakSuite)!
         defer { speakDefaults.removePersistentDomain(forName: speakSuite) }
