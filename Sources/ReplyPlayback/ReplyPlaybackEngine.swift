@@ -30,8 +30,61 @@ public class ReplyPlaybackEngine {
     var outputKeys:Set<AudioSource> {
         var keys=Set(delays.keys)
         if boost.db>0 {keys.insert(.replies)}
-        if duck.zeroDelay {keys.insert(.music)}
+        if duck.zeroDelay || demand.dips {keys.insert(.music)}
         return keys
+    }
+    // Other apps reach this engine through PlaybackService. AppPlayback decides
+    // when they need a Spotify output, and PlaybackBoard carries each dip to
+    // it. None of their choices change a reply dip or a light. — Claude Opus 5.6
+    public let board=PlaybackBoard()
+    private(set) var demand=PlaybackDemand()
+    private var apps=AppPlayback()
+    private var appFailures=Set<AudioSource>()
+    private var playing=Set<AudioSource>()
+    private var keepsSpotify:Bool {apps.keeps && !spotifyCheck}
+    func demanded(_ key:AudioSource)->Bool {
+        (key == .music && demand.dips) || demand.levels.contains(key)
+    }
+    private func onlyForApps(_ key:AudioSource)->Bool {
+        key != .replies && !enabled.contains(key) && !(key == .music && duck.zeroDelay)
+    }
+    public func serve(_ next:PlaybackDemand) {
+        queue.async { [self] in
+            guard next != demand else{return}
+            let before=demand
+            demand=next
+            if next.dips != before.dips {
+                apps.want(next.dips,at:ProcessInfo.processInfo.systemUptime)
+                appFailures.remove(.music)
+                if !next.dips {taps[.music]?.output?.buffer.gain.endDips()}
+            }
+            for key in before.levels.symmetricDifference(next.levels) {
+                appFailures.remove(key)
+                taps[key]?.levels.acceptSamples(next.levels.contains(key))
+            }
+            for key in Array(taps.keys) where onlyForApps(key) && !demanded(key) && taps[key]?.output==nil {remove(key)}
+            if outputKeys.isEmpty {starts.watch([])}
+            nextScan=0
+            scheduleSampling()
+        }
+    }
+    // Hand Spotify back unless a call or the lights still use this output.
+    private func finishRelease(_ now:Double) {
+        guard apps.released(taps[.music]?.output?.buffer.gain,at:now),!duck.zeroDelay,delays[.music]==nil else{return}
+        remove(.music);nextScan=0
+    }
+    private func reportDemand() {
+        for key in demand.levels where key != .music || !demand.dips {
+            board.set(key,taps[key] != nil ? .ready:appFailures.contains(key) || failures.contains(key) ? .unavailable("access"):
+                      playing.contains(key) ? .connecting:.idle)
+        }
+        guard demand.dips else{return}
+        let fault=apps.fault ?? (delays[.music]==nil ? nil:bypass[.music])
+        if taps[.music]?.output != nil {board.set(.music,.ready)}
+        else if let fault {board.set(.music,.unavailable(fault))}
+        else if failures.contains(.music) || appFailures.contains(.music) {board.set(.music,.unavailable("access"))}
+        else if !playing.contains(.music) {board.set(.music,.idle)}
+        else {board.set(.music,apps.heard ? .connecting:.listening)}
     }
     // “Even if ... lighting mode isn't on.” Gain is independent of the
     // Hue session. Never restart Spotify or voice setup for a slider edit. — GPT-6.3 Astra
@@ -106,7 +159,7 @@ public class ReplyPlaybackEngine {
             duck.zeroDelay=relay
             // The positive-delay queue is already delivering the music.
             if delays[.music]==nil {
-                if !relay && (spotify != nil || !enabled.contains(.music)) {remove(.music)}
+                if !relay && !keepsSpotify && (spotify != nil || !enabled.contains(.music)) {remove(.music)}
                 nextScan=0
             }
         }
@@ -177,7 +230,8 @@ public class ReplyPlaybackEngine {
     var checkMS=0, retries=0, unreadable=0
     var began = [AudioSource:Double](), recent = [AudioSource:Double]()
     func scheduleSampling(){
-        if enabled.isEmpty && !hasOtherInputs && !boost.always && releasingUntil==nil && !duck.enabled && !duck.zeroDelay {
+        if enabled.isEmpty && !hasOtherInputs && !boost.always && releasingUntil==nil && !duck.enabled && !duck.zeroDelay &&
+            demand.isEmpty && apps.releaseAt==nil {
             // With lighting off there is no next tick to clear “Checking”.
             // Found and fixed by GPT-6.3 Astra.
             reportVolume(ProcessInfo.processInfo.systemUptime,call:false)
@@ -234,6 +288,8 @@ public class ReplyPlaybackEngine {
         queue.async { [self] in
             let wasWatching = watchesReplies
             duck = SpotifyDucking()
+            demand = PlaybackDemand()
+            apps.yield()
             updateWatching(wasWatching)
             invalidate()
             starts.watch([])
@@ -241,8 +297,10 @@ public class ReplyPlaybackEngine {
             timer = nil
             let gain = taps[.music]?.output?.buffer.gain
             gain?.duck(by: 0, until: 0)
+            gain?.endDips()
             func finish() {
                 for key in Array(taps.keys) { remove(key) }
+                board.reset()
                 released()
             }
             // Let the renderer finish its normal recovery before releasing the
@@ -267,6 +325,7 @@ public class ReplyPlaybackEngine {
                 duckRecovery=DuckRouteRecovery()
                 bypass[.music]=nil;failures.remove(.music);failures.remove(.replies)
             }
+            apps.newRoute();appFailures=[]
             for key in outputKeys {
                 remove(key,"speaker changed");bypass[key]=nil;failures.remove(key)
             }
@@ -296,7 +355,10 @@ public class ReplyPlaybackEngine {
     // A failed delay stays passive until a deliberate retry or a new route.
     // Do not keep muting a player that just lost its output. — GPT-6.3 Astra
     private func restoreDirect(_ key:AudioSource,_ reason:String) {
-        bypass[key]=reason
+        if key == .music {apps.fail(reason)}
+        // An output kept only for other apps has no delay or call to bypass.
+        // Setting it here would also block the next reply dip.
+        if key != .music || delays[key] != nil || duck.zeroDelay {bypass[key]=reason}
         remove(key,"delay bypassed")
         nextScan=0
     }
@@ -320,6 +382,15 @@ public class ReplyPlaybackEngine {
     private func open(_ key:AudioSource,_ owners:[AudioOwner],probe:Bool,call:Bool)throws -> SourceTap? {
         let gain=boost.gain(for:key,call:call)
         let ms=key == .replies && !call ? 0:delays[key] ?? 0
+        // A ready output already covers a call. If it fails, a reply dip still
+        // gets its own attempt below, with its own limit and call proof.
+        if key == .music && ms==0 && !probe && apps.begin(at:ProcessInfo.processInfo.systemUptime) {
+            do {return try SourceTap(key,owners,ducking:true)}
+            catch SourceTap.CaptureError.changed {throw SourceTap.CaptureError.changed}
+            catch DelayOutput.Fault.route {apps.fail("route")}
+            catch DelayOutput.Fault.format {apps.fail("format")}
+            catch {apps.fail("start")}
+        }
         let ducks=key == .music && duck.canStartRelay(call:call,probe:probe)
         if key == .music && (ms>0 || ducks) && bypass[key]==nil {
             // Count setup too, including attempts abandoned before mute.
@@ -342,7 +413,10 @@ public class ReplyPlaybackEngine {
             catch DelayOutput.Fault.format {bypass[key]="format"}
             catch {bypass[key]="start"}
         }
-        guard key == .replies ? call:enabled.contains(key) else{return nil}
+        // Listen to Spotify without muting it until one sound proves that audio
+        // access works. A missing permission must never silence the music.
+        let needsSound=key == .music && keepsSpotify && !apps.heard
+        guard key == .replies ? call:enabled.contains(key) || demand.levels.contains(key) || needsSound else{return nil}
         return try SourceTap(key,owners,spotifyCheck:probe,beforeStart:key == .replies ? beforeStart:{})
     }
     func invalidate() {
@@ -365,6 +439,7 @@ public class ReplyPlaybackEngine {
                 lastRemoval=reason;removedAt=ProcessInfo.processInfo.systemUptime;reopenMS=nil
             }
         }
+        board.detach(key)
         taps.removeValue(forKey:key)?.close(); recent[key]=nil;began[key]=nil
     }
     // Only a tap opened from a live control can establish continuity.
@@ -484,20 +559,33 @@ public class ReplyPlaybackEngine {
         for key in outputKeys {
             if let route=taps[key]?.output,!route.healthy(now) {restoreDirect(key,"stream")}
         }
+        finishRelease(now)
+        if !apps.heard && taps.values.contains(where:\.heard) {apps.sound()}
+        // Replace the listening tap once, now that audio access is proven.
+        if keepsSpotify && apps.heard && delays[.music]==nil,let tap=taps[.music],tap.output==nil {
+            remove(.music);nextScan=0
+        }
         if now>=nextScan {
             nextScan=now+Self.scanPeriod
             var watch=Set<AudioObjectID>()
             var sources=enabled
             if duck.enabled && !handoffs.blocked {sources.insert(.replies)}
-            if duck.zeroDelay {sources.insert(.music)}
+            if duck.zeroDelay || demand.dips {sources.insert(.music)}
             if boost.always {sources.insert(.replies)}
+            sources.formUnion(demand.levels)
+            playing.formIntersection(sources)
             var snapshot:AudioSource.Inventory?
             for key in sources where key != .replies || call || boost.always {
                 let check=spotifyCheck && key == .music
                 if snapshot==nil {snapshot=AudioSource.Inventory()}
                 let candidates=key.owners(in:snapshot)
                 let owners=candidates.filter{check || $0.running}
-                if key == .music {recoverDuckRoute(owners,call:call,now:now)}
+                if owners.isEmpty {playing.remove(key);appFailures.remove(key)} else {playing.insert(key)}
+                if key == .music {
+                    recoverDuckRoute(owners,call:call,now:now)
+                    if delays[.music]==nil {apps.settle(DuckRouteRecovery.Route.current(music:owners),at:now)}
+                    apps.playing(!owners.isEmpty,at:now)
+                }
                 if key == .replies {ambiguousOutput=owners.count>1}
                 if (outputKeys.contains(key) || (key == .replies && duck.enabled)) && bypass[key]==nil {
                     watch.insert(AudioObjectID(kAudioObjectSystemObject))
@@ -507,21 +595,24 @@ public class ReplyPlaybackEngine {
                 if let route=taps[key]?.output,!route.stillMatches(owners) {
                     restoreDirect(key,"route")
                 }
-                if taps[key]==nil, !owners.isEmpty, (key != .replies || owners.count==1), !failures.contains(key) {
+                if taps[key]==nil, !owners.isEmpty, (key != .replies || owners.count==1), !failures.contains(key),
+                   !(onlyForApps(key) && appFailures.contains(key)) {
                     do {
                         if key == .replies,call,!currentCall() {
                             invalidate();nextVoice=0;continue
                         }
                         guard let tap=try open(key,owners,probe:check,call:call) else{continue}
                         sampleChoices(key,tap)
+                        tap.levels.acceptSamples(demand.levels.contains(key))
                         taps[key]=tap;began[key]=ProcessInfo.processInfo.systemUptime
+                        board.attach(key,output:tap.output?.buffer,levels:tap.levels)
                         if key == .replies && call {
                             replyOpenings+=1
                             if let removedAt {reopenMS=Int(1000*(ProcessInfo.processInfo.systemUptime-removedAt))}
                         }
                     }
                     catch SourceTap.CaptureError.changed { continue } // A player may pause or switch helpers during discovery.
-                    catch { failures.insert(key) }
+                    catch { if onlyForApps(key) {appFailures.insert(key)} else {failures.insert(key)} }
                 }
             }
             if duck.enabled,let reply=taps[.replies] {
@@ -542,9 +633,12 @@ public class ReplyPlaybackEngine {
         }
         updateDucking(now,call:call)
         reportVolume(now,call:call)
+        reportDemand()
         if enabled.isEmpty && !hasOtherInputs {
-            idleCadence(duck.enabled && !call && !duck.zeroDelay && !boost.always && taps.isEmpty)
-            if !boost.always && !duck.enabled {scheduleSampling()}
+            // A ready output needs only the health check. Dips run in its callback.
+            idleCadence((duck.enabled || !demand.isEmpty) && !call && !duck.zeroDelay && !boost.always && apps.releaseAt==nil &&
+                        taps.keys.allSatisfy(demanded))
+            if !boost.always && !duck.enabled && demand.isEmpty && apps.releaseAt==nil {scheduleSampling()}
             return
         }
         publishReadings(at: now, call: call, continuing: ongoing)

@@ -150,14 +150,20 @@ struct DuckRouteRecovery {
         let stream:PlaybackStream
         let rate:Double
         let music:[AudioOwner]
-        let reply:AudioOwner
+        let reply:AudioOwner?
 
         static func current(music:[AudioOwner],reply:[AudioOwner])->Self? {
-            guard reply.count==1, !music.isEmpty,let stream=try? PlaybackStream.current(),
+            guard reply.count==1 else{return nil}
+            return verified(music,reply)
+        }
+        // Another app's dip has no reply to match, just a settled Spotify output.
+        static func current(music:[AudioOwner])->Self? {verified(music,[])}
+        private static func verified(_ music:[AudioOwner],_ reply:[AudioOwner])->Self? {
+            guard !music.isEmpty,let stream=try? PlaybackStream.current(),
                   let rate=try? AudioHardwareDevice(id:stream.device).nominalSampleRate,
                   (16000...192000).contains(rate),
                   DelayOutput.routed(music+reply,to:stream.device) else{return nil}
-            return Self(stream:stream,rate:rate,music:music,reply:reply[0])
+            return Self(stream:stream,rate:rate,music:music,reply:reply.first)
         }
     }
     private var candidate:Route?
@@ -231,6 +237,56 @@ struct SpotifyDucking {
     }
 }
 
+// Opening an output can outlast a short sound, so while an allowed app might
+// ask, one Spotify output stays ready. Never open one per dip. This has its own
+// limit and faults, so other apps can't cost the user a reply dip. — Claude Opus 5.6
+struct AppPlayback {
+    private(set) var wanted=false
+    private(set) var fault:String?
+    // Without audio access, a tap can deliver silence and still report success.
+    // Never replace Spotify until one real sound has reached this process.
+    private(set) var heard=false
+    private(set) var releaseAt:Double?
+    private var handoffs=SpotifyHandoffs()
+    private var recovery=DuckRouteRecovery()
+    private var stopped:Double?
+    var keeps:Bool {wanted && fault==nil}
+    // Turning the switch off and on is the deliberate retry. An output that is
+    // no longer wanted finishes its dip before Spotify plays directly again.
+    mutating func want(_ value:Bool,at now:Double) {
+        guard value != wanted else{return}
+        wanted=value;handoffs=SpotifyHandoffs();newRoute()
+        releaseAt=value ? nil:now+PlaybackGain.recoverySeconds+0.04
+    }
+    mutating func newRoute(){fault=nil;recovery=DuckRouteRecovery()}
+    mutating func fail(_ reason:String){if wanted {fault=reason}}
+    mutating func sound(){heard=true}
+    mutating func begin(at now:Double)->Bool {
+        guard keeps && heard else{return false}
+        if handoffs.begin(at:now) {return true}
+        fault="unstable"
+        return false
+    }
+    // A real pause starts a new burst. A player whose output flickers still
+    // reaches the limit, and reaching it is never undone here.
+    mutating func playing(_ running:Bool,at now:Double) {
+        if !running {stopped=stopped ?? now;return}
+        if let since=stopped,now-since>=2,!handoffs.blocked {handoffs=SpotifyHandoffs()}
+        stopped=nil
+    }
+    mutating func settle(_ route:@autoclosure ()->DuckRouteRecovery.Route?,at now:Double) {
+        guard wanted,fault=="route",!recovery.attempted else{return}
+        if recovery.ready(route(),now:now) {fault=nil}
+    }
+    mutating func released(_ gain:PlaybackGain?,at now:Double)->Bool {
+        guard let until=releaseAt else{return false}
+        guard gain == nil || gain!.atUnity || now>=until else{return false}
+        releaseAt=nil
+        return gain != nil
+    }
+    mutating func yield(){wanted=false;releaseAt=nil}
+}
+
 // Smooth level edits in the render callback. A stereo-linked soft knee
 // leaves headroom for peaks. The unity path stays sample-exact. — GPT-6.3 Astra
 final class PlaybackGain: @unchecked Sendable {
@@ -241,14 +297,27 @@ final class PlaybackGain: @unchecked Sendable {
     private let rampFrames:Int,recoveryFrames:Int
     private var scale:Float=1,goal:Float=1,step:Float=0
     private var remaining=0
+    // Other apps get their own layers, so their sounds can't shorten a reply
+    // dip or be mistaken for one. The deepest layer wins. — Claude Opus 5.6
+    static let appLimit = 4
+    private let dips:[DipLayer]
+    private let dipped=Atomic<Float>(1)
     init(rate:Double){
         rampFrames=max(1,Int(0.045*rate))
         recoveryFrames=max(1,Int(Self.recoverySeconds*rate))
+        dips=(0..<Self.appLimit).map{_ in DipLayer(rate:rate)}
     }
-    var reduction:Int {
-        Int(max(0,-20*log10(current.load(ordering:.acquiring))).rounded())
+    // Replies only. This is the evidence that Codex is being heard over Spotify.
+    var reduction:Int {Self.decibels(current.load(ordering:.acquiring))}
+    var appReduction:Int {Self.decibels(dipped.load(ordering:.acquiring))}
+    var appDips:Int {dips.reduce(0){$0+$1.applied}}
+    private static func decibels(_ level:Float)->Int {Int(max(0,-20*log10(level)).rounded())}
+    var atUnity:Bool {current.load(ordering:.acquiring)==1 && dipped.load(ordering:.acquiring)==1}
+    func dip(_ dip:PlaybackDip,layer:Int,now:UInt64=DispatchTime.now().uptimeNanoseconds){
+        dips[layer].start(dip,now:now)
     }
-    var atUnity:Bool {current.load(ordering:.acquiring)==1}
+    func endDip(layer:Int,releaseMs:Int){dips[layer].end(releaseMs:releaseMs)}
+    func endDips(){for layer in dips {layer.end(releaseMs:Int(Self.recoverySeconds*1000))}}
     // A stalled control queue cannot leave Spotify quiet. Only a new audible
     // reply can keep extending this deadline. The original samples are untouched.
     func duck(by db:Int,until time:UInt64){
@@ -264,17 +333,25 @@ final class PlaybackGain: @unchecked Sendable {
         if next != goal {
             goal=next;remaining=scale<1 && next==1 ? recoveryFrames:rampFrames;step=(goal-scale)/Float(remaining)
         }
-        guard remaining>0 || goal != 1 else{return}
+        var dipping=false
+        for layer in dips {if layer.begin(now) {dipping=true}}
+        guard remaining>0 || goal != 1 || dipping else{return}
+        var depth:Float=1
         for i in 0..<frames {
             if remaining>0 {
                 remaining-=1
                 scale=remaining==0 ? goal:scale+step
             }
+            if dipping {
+                depth=1
+                for layer in dips {depth=min(depth,layer.advance())}
+            }
+            let level=min(scale,dipping ? depth:scale)
             let l=output[i*2],r=output[i*2+1]
             guard l.isFinite && r.isFinite else{output[i*2]=0;output[i*2+1]=0;continue}
-            let peak=max(abs(l),abs(r)),boosted=peak*scale
-            var gain=scale
-            if scale>1 && boosted>0.85 {
+            let peak=max(abs(l),abs(r)),boosted=peak*level
+            var gain=level
+            if level>1 && boosted>0.85 {
                 let excess=boosted-0.85
                 let limited=1-0.15/(1+excess/0.15)
                 gain=min(1,max(peak,limited))/peak
@@ -282,6 +359,7 @@ final class PlaybackGain: @unchecked Sendable {
             output[i*2]=l*gain;output[i*2+1]=r*gain
         }
         current.store(scale,ordering:.releasing)
+        dipped.store(depth,ordering:.releasing)
     }
 }
 

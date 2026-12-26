@@ -2,11 +2,17 @@
 import Foundation
 import CoreAudio
 import AVFoundation
+import Synchronization
 
 final class SourceTap {
     let owners:[AudioOwner]
     let name:String
     let bands:Bands
+    // Taking a reading clears it. Other apps read their own copy, so they can
+    // never take one from the lights. — Claude Opus 5.6
+    let levels=Bands()
+    private let sound=FirstSound()
+    var heard:Bool {sound.heard}
     private(set) var metering=true
     func meter(_ value:Bool){metering=value;bands.acceptSamples(value)}
     private let device=TapDevice()
@@ -26,6 +32,7 @@ final class SourceTap {
         let mute=try Self.muteBehavior(source,spotifyCheck:spotifyCheck,delayMs:delayMs,boostDb:boostDb,ducking:ducking)
         self.owners=selected;self.name=source.name
         bands=Bands()
+        levels.acceptSamples(false)
         func matches() -> Bool {
             let owners=source.owners()
             if spotifyCheck && source == .music {
@@ -46,6 +53,7 @@ final class SourceTap {
             try device.start(desc,channels:pair.count,beforeStart:beforeStart){rate in
                 guard matches() else{throw CaptureError.changed}
                 bands.configure(rate:rate)
+                levels.configure(rate:rate)
                 let activity=source == .replies ? ReplyActivity(rate:rate):nil
                 reply=activity
                 // Wait until the matching output unit starts before allowing Core Audio
@@ -55,13 +63,15 @@ final class SourceTap {
                     output=route
                     guard matches(), route.stillMatches(selected) else {throw CaptureError.changed}
                 }
-                let meter = bands, delay=output?.buffer
+                let meter = bands, shared=levels, first=sound, delay=output?.buffer
                 return { _,input,time,_,_ in
                     if let delay {delay.capture(input,pair:pair)}
                     else if let activity,let (l,r,stride,n)=pair.view(input){
                         activity.measure(l,r,stride:stride,frames:n)
                     }
                     meter.consume(input,host:time.pointee.mHostTime,pair:pair)
+                    shared.consume(input,host:time.pointee.mHostTime,pair:pair)
+                    first.listen(input,pair:pair)
                 }
             }
             output?.started()
@@ -76,6 +86,21 @@ final class SourceTap {
     }
     deinit { close() }
     enum CaptureError: Error { case format, changed, hal(OSStatus) }
+}
+
+// Without audio access, a tap can deliver silence and still report success.
+// Muting Spotify on that evidence would stop the music, so an output kept
+// ready for other apps waits for one real sound first. — Claude Opus 5.6
+final class FirstSound: @unchecked Sendable {
+    private let found=Atomic<Bool>(false)
+    var heard:Bool {found.load(ordering:.acquiring)}
+    func listen(_ input:UnsafePointer<AudioBufferList>,pair:StereoPair = .stereo) {
+        guard !found.load(ordering:.relaxed),let (l,r,stride,n)=pair.view(input) else{return}
+        for i in 0..<n where abs(l[i*stride])>0.0001 || abs(r[i*stride])>0.0001 { // −80 dB
+            found.store(true,ordering:.releasing)
+            return
+        }
+    }
 }
 
 // A private tap only. The owner supplies a callback after format and identity

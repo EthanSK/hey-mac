@@ -6,11 +6,14 @@ import Foundation
 public struct ReplyPlaybackChoice: Equatable {
     public var enabled: Bool
     public var amount: Int
+    /// Let other apps ask the host to lower Spotify. Independent of the reply dip.
+    public var apps: Bool
     public static let amounts = 3...24
     public static let initial = Self(enabled: false, amount: 12)
-    public init(enabled: Bool, amount: Int) {
+    public init(enabled: Bool, amount: Int, apps: Bool = false) {
         self.enabled = enabled
         self.amount = amount
+        self.apps = apps
     }
 }
 
@@ -22,10 +25,12 @@ public final class PlaybackHost {
     public enum Fault: Error { case busy, storage, invalid }
     private let fd: Int32
     private let file: URL
+    let directory: URL
 
     public init(directory: URL = PlaybackHost.directory) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        self.directory = directory
         file = directory.appendingPathComponent("timing.json")
         let lock = directory.appendingPathComponent("reply-audio.lock").path
         let fd = open(lock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -50,10 +55,13 @@ public final class PlaybackHost {
 
     private static func choice(_ fields: [String: Any]) throws -> ReplyPlaybackChoice {
         var choice = ReplyPlaybackChoice.initial
-        if let value = fields["spotifyDucking"] {
-            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw Fault.invalid }
-            choice.enabled = flag.boolValue
+        func flag(_ key: String) throws -> Bool {
+            guard let value = fields[key] else { return false }
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw Fault.invalid }
+            return number.boolValue
         }
+        choice.enabled = try flag("spotifyDucking")
+        choice.apps = try flag("appDucking")
         if let value = fields["spotifyDuckingDb"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   let amount = value as? Int, ReplyPlaybackChoice.amounts.contains(amount) else { throw Fault.invalid }
@@ -66,11 +74,12 @@ public final class PlaybackHost {
         try choice(fields(at: directory.appendingPathComponent("timing.json")))
     }
 
-    public func save(enabled: Bool?, amount: Int?) throws -> ReplyPlaybackChoice {
+    public func save(enabled: Bool?, amount: Int?, apps: Bool? = nil) throws -> ReplyPlaybackChoice {
         var values = try Self.fields(at: file)
         let previous = try Self.choice(values)
         if let enabled { values["spotifyDucking"] = enabled }
         if let amount { values["spotifyDuckingDb"] = amount }
+        if let apps { values["appDucking"] = apps }
         let next = try Self.choice(values)
         if next != previous {
             let data = try JSONSerialization.data(withJSONObject: values)
