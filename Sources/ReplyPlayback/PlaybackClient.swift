@@ -25,7 +25,8 @@ public enum PlaybackLink {
     }
 }
 
-/// One connection. Open it while your sound loads, then call `dip` as the sound starts.
+/// One connection. Open a new one for each sound, while it loads, then call `dip` as it starts.
+/// The host closes a connection nobody has used for a minute.
 /// Every call can wait up to `timeout`, so never call it from an audio or main thread.
 public final class PlaybackClient {
     public enum Fault: Error { case notRunning, noReply, tooLong }

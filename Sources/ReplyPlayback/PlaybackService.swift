@@ -31,6 +31,8 @@ public final class PlaybackService: @unchecked Sendable {
         var received = Data()
         var used: TimeInterval
         var refusals = 0
+        // Only while reading what the app sent during a slow signature check.
+        var late = false
         var streams = [String: AudioSource]()
         var quiet = Set<String>()
         var open = true
@@ -227,20 +229,20 @@ public final class PlaybackService: @unchecked Sendable {
                 continue
             }
             checking += 1
-            let current = generation
+            let current = generation, opened = now
             vetting.async { [weak self, identify] in
                 let peer = identify(fd)
                 guard let self else { Darwin.close(fd); return }
                 self.queue.async {
                     self.checking -= 1
                     guard current == self.generation, self.listener != nil else { Darwin.close(fd); return }
-                    self.admit(fd, peer)
+                    self.admit(fd, peer, opened: opened)
                 }
             }
         }
     }
 
-    private func admit(_ fd: Int32, _ peer: PlaybackPeer?) {
+    private func admit(_ fd: Int32, _ peer: PlaybackPeer?, opened: TimeInterval) {
         guard let peer, connections.filter({ $0.peer.rule == peer.rule }).count < Self.connectionsPerApp else {
             write(["ok": false, "state": peer == nil ? "invalid" : "busy", "reason": peer == nil ? "identity" : "connections"], fd)
             Darwin.close(fd)
@@ -255,6 +257,12 @@ public final class PlaybackService: @unchecked Sendable {
         source.setCancelHandler { Darwin.close(fd) }
         connections.append(connection)
         source.resume()
+        // On a busy Mac the check can outlast the sound. Answer a dip sent meanwhile, but don't play it.
+        if (now - opened) * 1_000_000_000 > Double(DipLayer.patience) {
+            connection.late = true
+            read(connection)
+            connection.late = false
+        }
         guard housekeeping == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 15, repeating: 15, leeway: .seconds(2))
@@ -365,6 +373,7 @@ public final class PlaybackService: @unchecked Sendable {
             let (state, reason) = Self.words(board.state(source))
             reply(connection, request.id, state, reason, ok: state == "ready", includeControls: true)
         case .dip:
+            guard !connection.late else { return reply(connection, request.id, "connecting") }
             switch board.dip(source, request.dip, app: peer.rule) {
             case .started:
                 reply(connection, request.id, "dipping", ok: true)

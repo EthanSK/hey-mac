@@ -33,6 +33,7 @@ import Security
         try conversation(work.appendingPathComponent("a"))
         try limits(work.appendingPathComponent("b"))
         try levels(work.appendingPathComponent("c"))
+        try slowChecks(work.appendingPathComponent("e"))
         try processes(work.appendingPathComponent("d"), tool)
         print("Playback service: \(checks) checks passed")
     }
@@ -347,12 +348,17 @@ import Security
     final class Host {
         let lease: PlaybackHost, board = PlaybackBoard(), service: PlaybackService
         let demands = Box([PlaybackDemand]()), report = Box(PlaybackService.Report()), peer: Box<PlaybackPeer?>
+        /// Extra seconds each signature check takes.
+        let checking = Box(0.0)
         init(_ directory: URL, name: String = "Test Host", team: String = "", peer: PlaybackPeer? = nil) throws {
             lease = try PlaybackHost(directory: directory)
-            let box = Box(peer), demands = demands, report = report
+            let box = Box(peer), demands = demands, report = report, checking = checking
             self.peer = box
             service = PlaybackService(holding: lease, host: name, board: board, team: team,
-                                      identify: { fd in box.value ?? PlaybackPeer.connected(fd) },
+                                      identify: { fd in
+                                          Thread.sleep(forTimeInterval: checking.value)
+                                          return box.value ?? PlaybackPeer.connected(fd)
+                                      },
                                       serve: { demands.value.append($0) })
             service.observe { report.value = $0 }
         }
@@ -539,6 +545,33 @@ import Security
         while last["event"] as? String == "levels" { last = try client.next() }
         expect(last["event"] as? String == "ended" && last["state"] as? String == "denied", "Taking access away stops it now")
         expect(eventually { host.demands.value.last?.levels.isEmpty == true })
+        host.service.stop()
+    }
+
+    static func slowChecks(_ directory: URL) throws {
+        _ = try folder(directory)
+        let host = try Host(directory, team: "ABCDE12345", peer: PlaybackPeer(rule: "bell", name: "Bell", team: "ABCDE12345"))
+        expect(host.service.start())
+        host.service.allow(true)
+        let speaker = Speaker()
+        defer { speaker.stop() }
+        host.board.attach(.music, output: speaker.buffer, levels: speaker.bands)
+        expect(eventually { speaker.level == 1 })
+
+        host.checking.value = 0.4
+        let late = try host.client(), asked = DispatchTime.now().uptimeNanoseconds
+        expect(try late.dip() == .init(ok: false, state: "connecting", reason: "", host: "Test Host"), "Its sound has already played")
+        usleep(100_000)
+        expect(speaker.lowest(since: asked) == 1 && host.board.dips == 0, "Never lower the music late")
+        expect(try late.dip().ok, "The next sound is on time")
+        expect(eventually { host.board.dips == 1 })
+
+        // Connecting while the sound loads leaves time for a slow check. So does a quick one.
+        let early = try host.client()
+        usleep(1_000_000)
+        expect(try early.dip().ok)
+        host.checking.value = 0.05
+        expect(try host.client().dip().ok)
         host.service.stop()
     }
 

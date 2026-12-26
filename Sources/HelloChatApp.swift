@@ -2170,6 +2170,9 @@ struct OtherAppsSpotifySettings: View {
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
                     Text(app.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                    if app.access.values.contains(.waiting) {
+                        Text("Waiting for you").font(.caption).foregroundStyle(.orange).fixedSize()
+                    }
                     Spacer()
                     Button { ducking.forget(app) } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
