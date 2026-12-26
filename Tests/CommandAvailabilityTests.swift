@@ -4,11 +4,13 @@ import Foundation
 @main enum CommandAvailabilityTests {
     static func main() {
         let commands = HomeCommand.all
-        precondition(commands.count == 38)
+        precondition(commands.count == 40)
         // Quit, Minimise and Full screen sit below Open, each with its own switch and settings.
         let appRow = commands.firstIndex { $0.slots.contains(.openAppPhrase) }!
         precondition(commands[(appRow + 1)...(appRow + 3)].map(\.slots) == [[.quitAppPhrase], [.minimiseAppPhrase], [.fullScreenAppPhrase]])
-        precondition(PhraseSlot.allCases.filter { !$0.supportsRepeatCount } == [.sendAgentFlowPhrase])
+        precondition(PhraseSlot.allCases.filter { !$0.supportsRepeatCount } == [.sendAgentFlowPhrase, .startTimerPhrase, .stopTimerPhrase, .stopNamedTimerPhrase])
+        precondition(HomeCommand.containing(.startTimerPhrase)?.slots == [.startTimerPhrase])
+        precondition(HomeCommand.containing(.stopNamedTimerPhrase)?.slots == [.stopTimerPhrase, .stopNamedTimerPhrase])
         precondition([PhraseSlot.quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase].allSatisfy { CommandRepetition.enabled($0.rawValue) })
         precondition(HomeCommand.containing(.lightBrightnessPhrase)?.slots == [.lightBrightnessPhrase])
         precondition(HomeCommand.containing(.lightColourPhrase)?.slots == [.lightColourPhrase])

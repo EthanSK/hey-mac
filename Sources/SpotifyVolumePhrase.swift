@@ -24,7 +24,7 @@ struct SpokenValuePhrase<Value: Equatable> {
         var argumentStart: Int?
         var signUTF16: Int?
     }
-    private struct Occurrence { let id = UUID(); var prefix: Range<Int>; var audio: ClosedRange<Double>?; var value: Value?; var count = 1; var range: Range<Int>?; var finalized = false; var incompleteFinalEnd: Double?; var cancelled = false; var pendingEnding = false }
+    private struct Occurrence { let id = UUID(); var prefix: Range<Int>; var audio: ClosedRange<Double>?; var value: Value?; var count = 1; var range: Range<Int>?; var finalized = false; var incompleteFinalEnd: Double?; var cancelled = false; var pendingEnding = false; var showedLengthHelp = false; var heldSince: Double? }
     private var occurrenceClock = SpeechOccurrenceTimings()
     private var detector = StandaloneWake()
     private var text = ""
@@ -44,10 +44,16 @@ struct SpokenValuePhrase<Value: Equatable> {
     // argument stays neutral in the transcript. This predicate changes presentation only.
     // Found and fixed by GPT-6.1 Sol.
     private let argumentIsPresentable: (Value) -> Bool
-    init(parse: @escaping (String, [String], Int, Int) -> Parsed?, argumentIsPresentable: @escaping (Value) -> Bool = { _ in true }) {
-        self.parse = parse; self.argumentIsPresentable = argumentIsPresentable
+    // Whether the words after a value prove it is finished. A volume can be corrected after it is
+    // set, so those commands leave this nil and act at once. A timer can't be: “five” may still
+    // become “five hours”. Those wait for a closing word, the utterance's end, or the same decoded
+    // quiet that closes “Rewind video twenty”. No new timer or silence rule is added.
+    private let isClosed: (([String], Range<Int>) -> Bool)?
+    init(parse: @escaping (String, [String], Int, Int) -> Parsed?, argumentIsPresentable: @escaping (Value) -> Bool = { _ in true },
+         isClosed: (([String], Range<Int>) -> Bool)? = nil) {
+        self.parse = parse; self.argumentIsPresentable = argumentIsPresentable; self.isClosed = isClosed
     }
-    mutating func reset() { self = Self(parse: parse, argumentIsPresentable: argumentIsPresentable) }
+    mutating func reset() { self = Self(parse: parse, argumentIsPresentable: argumentIsPresentable, isClosed: isClosed) }
     // R9 (Astra finding 1): this owner's continuation test for the words after a complete trigger,
     // from its own parser. True while the words can still become (or are) this value and nothing
     // but a count, unit or courtesy word follows it; false once a word that is not this grammar's
@@ -204,6 +210,27 @@ struct SpokenValuePhrase<Value: Equatable> {
                !detector.endingAllows(origin.endKey, range: candidate.range, valueCountWords: candidate.countWords) {
                 waitingForEnding = true; admitted[index].pendingEnding = true; continue
             }
+            // A bare timer number means minutes only when it actually ends the duration.
+            // If "five" grows into "five miles", never silently reinterpret that as five minutes.
+            if Value.self == TimerLength.self && !timerTailEnds(at: candidate.range.upperBound) {
+                if let old = occurrence.value, !occurrence.cancelled {
+                    result.append(Command(id: occurrence.id, value: old, range: occurrence.range ?? occurrence.prefix,
+                                          pattern: candidate.pattern, revised: true, invalid: true))
+                    admitted[index].cancelled = true
+                }
+                continue
+            }
+            var closingWait = 0.0
+            if occurrence.value == nil, let isClosed, let argument = candidate.argumentStart, !utteranceEnded,
+               !isClosed(words, argument..<candidate.range.upperBound) {
+                guard let wait = detector.decodedWait(after: words.count) else {
+                    onDecision?("waiting_for_value")
+                    if occurrence.heldSince == nil { admitted[index].heldSince = detector.decodedProgress }
+                    waitingForEnding = true; admitted[index].pendingEnding = true; continue
+                }
+                // Credit only the decoded audio during which this value was actually held.
+                if let since = occurrence.heldSince, let now = detector.decodedProgress { closingWait = min(wait, max(0, now - since)) }
+            }
             occurrence.pendingEnding = false
             guard
                   occurrence.value != candidate.value || occurrence.count != candidate.count || occurrence.range != candidate.range else { continue }
@@ -216,9 +243,19 @@ struct SpokenValuePhrase<Value: Equatable> {
             guard !revised || candidate.range.upperBound + candidate.countWords > freshWordsFrom else { continue }
             result.append(Command(id: occurrence.id, value: candidate.value, range: candidate.range, pattern: candidate.pattern, count: candidate.count, revised: revised,
                                   trigger: candidate.trigger, owner: candidate.owner, exactTrigger: candidate.exactTrigger,
-                                  finalizationWait: detector.finalizationWait(over: occurrence.prefix)))
+                                  finalizationWait: max(closingWait, detector.finalizationWait(over: occurrence.prefix))))
         }
         return result
+    }
+
+    private func timerTailEnds(at end: Int) -> Bool {
+        guard end < words.count else { return true }
+        let next = sequence?.after(end) ?? words.count
+        if words[end..<next].allSatisfy(DirectCommandSequence.argumentJoiners.contains) { return true }
+        if let timings, end > 0, timings.map(\.word) == words {
+            return CommandEnding.hasStartGap(timings[end].start - timings[end - 1].end)
+        }
+        return false
     }
 
     private func ranges(_ prefixes: [PhrasePattern]) -> [Range<Int>] {
@@ -574,6 +611,180 @@ extension SpokenValuePhrase where Value == HueChange {
     }
 }
 
+// “Set timer X number of minutes … you can specify just the number, which is minutes, or units.”
+struct TimerLength: Equatable {
+    // Clock's own picker holds up to 23 hours, 59 minutes and 59 seconds.
+    static let allowed = 1...86_399
+    let seconds: Int
+    var isAllowed: Bool { Self.allowed.contains(seconds) }
+    var parts: (hours: Int, minutes: Int, seconds: Int) { (seconds / 3600, seconds / 60 % 60, seconds % 60) }
+    var text: String {
+        [(parts.hours, "hour"), (parts.minutes, "minute"), (parts.seconds, "second")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
+    }
+
+    private enum Unit: Int {
+        case second = 1, minute = 60, hour = 3600
+        var words: [String] {
+            switch self {
+            case .second: ["second", "seconds", "sec", "secs"]
+            case .minute: ["minute", "minutes", "min", "mins"]
+            case .hour: ["hour", "hours", "hr", "hrs"]
+            }
+        }
+        var letter: String { self == .second ? "s" : self == .minute ? "m" : "h" }
+        static let all: [Unit] = [.second, .minute, .hour]
+        init?(word: String?) {
+            guard let word, let unit = Self.all.first(where: { $0.words.contains(word) }) else { return nil }
+            self = unit
+        }
+    }
+    // Halves keep “one and a half hours” whole without a rounding rule.
+    private struct Part { let halves: Int; let unit: Unit?; let end: Int }
+
+    // A recognizer can write “10min” or “30s”. “5th” and “5pm” are something else.
+    private static func compact(_ word: String) -> (count: Int, unit: Unit)? {
+        guard let letters = word.firstIndex(where: { !$0.isNumber }), letters > word.startIndex, let count = Int(word[..<letters]) else { return nil }
+        let suffix = String(word[letters...])
+        return (Unit(word: suffix) ?? Unit.all.first { $0.letter == suffix }).map { (count, $0) }
+    }
+    private static func part(_ words: [String], at start: Int) -> Part? {
+        guard let first = words[safe: start] else { return nil }
+        let article = ["a", "an"].contains(first)
+        // “half an hour”, “a half hour”
+        let half = article && words[safe: start + 1] == "half" ? start + 1 : first == "half" ? start : nil
+        if let half {
+            let unit = half + (["a", "an"].contains(words[safe: half + 1] ?? "") ? 2 : 1)
+            guard let value = Unit(word: words[safe: unit]), value != .second else { return nil }
+            return Part(halves: 1, unit: value, end: unit + 1)
+        }
+        var count: Int, end: Int, unit: Unit?
+        if article, let value = Unit(word: words[safe: start + 1]) {
+            count = 1; end = start + 2; unit = value
+        } else if let written = compact(first) {
+            count = written.count; end = start + 1; unit = written.unit
+        } else {
+            guard let number = ZoomAmount.read(words, at: start) else { return nil }
+            count = number.value; end = start + number.words
+            unit = nil
+        }
+        guard count >= 0 else { return nil }
+        count = min(count, 1_000_000) // Far past the limit, so it is still refused without overflowing.
+        var halves = count * 2
+        func andHalf(_ at: Int) -> Bool { words[safe: at] == "and" && words[safe: at + 1] == "a" && words[safe: at + 2] == "half" }
+        if unit == nil {
+            if andHalf(end) { halves += 1; end += 3 }
+            if let value = Unit(word: words[safe: end]) { unit = value; end += 1 }
+        }
+        // “an hour and a half”, but not “an hour and a half minute”.
+        if halves.isMultiple(of: 2), let unit, unit != .second, andHalf(end), Unit(word: words[safe: end + 3]) == nil {
+            halves += 1; end += 3
+        }
+        return Part(halves: halves, unit: unit, end: end)
+    }
+    // Words straight after a length that make it a different request.
+    private static let refused: Set<String> = ["hundred", "thousand", "million", "point", "half", "percent", "per", "times", "time",
+        "day", "days", "week", "weeks", "month", "months", "year", "years", "am", "pm", "oclock", "dollars", "pounds", "euros"]
+
+    static func parse(_ text: String, _ words: [String], _ start: Int, _ prefixStart: Int) -> (value: TimerLength, end: Int, start: Int, signUTF16: Int?)? {
+        guard let opener = words[safe: start] else { return nil }
+        var at = start
+        // “for ten minutes”, or “to” and its usual mishearings before another number.
+        if ["for", "to", "two", "too"].contains(opener), part(words, at: start + 1) != nil { at += 1 }
+        guard var last = part(words, at: at) else { return nil }
+        let first = at
+        // Half a second isn't a length Clock can hold.
+        guard last.unit != .second || last.halves.isMultiple(of: 2) else { return nil }
+        var total = last.halves * (last.unit ?? .minute).rawValue / 2
+        while true {
+            let linked = words[safe: last.end] == "and"
+            guard let next = part(words, at: last.end + (linked ? 1 : 0)) else { break }
+            // “five minutes ten”, “five ten”, “ten minutes two hours”: unclear, so don't guess.
+            guard let unit = next.unit, let previous = last.unit, unit.rawValue < previous.rawValue,
+                  unit != .second || next.halves.isMultiple(of: 2) else { return nil }
+            total += next.halves * unit.rawValue / 2
+            last = next
+        }
+        let end = last.end
+        if let next = words[safe: end] {
+            guard !refused.contains(next), Unit(word: next) == nil,
+                  !(["to", "or"].contains(next) && part(words, at: end + 1) != nil) else { return nil }
+        }
+        guard writtenPlainly(text, words, from: prefixStart, value: first, end: end) else { return nil }
+        return (TimerLength(seconds: total), end, first, nil)
+    }
+    // The tokenizer drops punctuation, so “-5”, “1.5 hours” and “5:30” would otherwise read as
+    // plain numbers. The hyphens in “twenty-five” and “5-minute” are the only marks allowed.
+    private static func writtenPlainly(_ text: String, _ words: [String], from start: Int, value: Int, end: Int) -> Bool {
+        let source = text as NSString
+        let spans = zoomWordExpression.matches(in: text, range: NSRange(location: 0, length: source.length)).map(\.range)
+        guard spans.count == words.count, start < value, end <= words.count else { return start == 0 && value == 0 }
+        for index in (start + 1)...min(end, words.count - 1) {
+            let from = NSMaxRange(spans[index - 1])
+            let gap = source.substring(with: NSRange(location: from, length: spans[index].location - from))
+            if gap == "-", index != value, index < end { continue }
+            if gap.contains(where: { "-−+".contains($0) }), index <= end - 1 || words[index].first?.isNumber == true { return false }
+            if index > value, !gap.isEmpty, !gap.contains(where: \.isWhitespace),
+               words[index - 1].last?.isNumber == true, words[index].first?.isNumber == true { return false }
+        }
+        return true
+    }
+    // Seconds are the smallest unit, so nothing can be added. Anything else may still grow:
+    // “five” → “five hours”, “one hour” → “one hour ten minutes”.
+    static func isClosed(_ words: [String], _ range: Range<Int>) -> Bool {
+        guard let last = words[safe: range.upperBound - 1] else { return false }
+        if Unit(word: last) == .second || compact(last)?.unit == .second { return true }
+        var next = range.upperBound
+        if words[safe: next] == "and" { next += 1 }
+        guard let word = words[safe: next] else { return false }
+        // The newest word can still be half-heard.
+        let final = next == words.count - 1
+        return !(final && (growing.contains { $0.hasPrefix(word) }))
+    }
+    private static let growing: [String] = Unit.all.flatMap(\.words) + ["and", "a", "an", "half", "hundred", "thousand", "point", "times", "to", "or",
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+        "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+    static let vocabulary = Set(growing + ["for", "two", "too", "please", "now"])
+}
+typealias TimerLengthPhrase = SpokenValuePhrase<TimerLength>
+extension SpokenValuePhrase where Value == TimerLength {
+    // Show help once for a direct, final "Set timer" request with no usable duration.
+    // No success receipt or feedback is generated. A later completed utterance can still run.
+    mutating func takeLengthHelp() -> Bool {
+        for index in admitted.indices {
+            let entry = admitted[index]
+            guard !entry.cancelled, !entry.showedLengthHelp, entry.value == nil,
+                  words[..<entry.prefix.lowerBound].allSatisfy(DirectCommandSequence.argumentJoiners.contains),
+                  sequence?.after(entry.prefix.upperBound) == nil else { continue }
+            let tail = words.dropFirst(entry.prefix.upperBound)
+            guard tail.isEmpty || tail.first.map({ TimerLength.vocabulary.contains($0) || $0.first?.isNumber == true || $0 == "minus" }) == true else { continue }
+            admitted[index].showedLengthHelp = true
+            return true
+        }
+        return false
+    }
+    // A zero or too long length is still a complete request, so its owner can say why it was
+    // refused. It never gets the argument colour of a length that can run.
+    init() { self.init(parse: TimerLength.parse, argumentIsPresentable: \.isAllowed, isClosed: TimerLength.isClosed) }
+}
+
+// “Stop named timer pasta.” Clock's own label decides the timer. Nothing is guessed from it here.
+struct TimerName: Equatable {
+    static let maximumWords = 6
+    private static let closing: Set<String> = ["and", "then", "please", "now"]
+    let words: [String]
+    var text: String { words.joined(separator: " ") }
+    static func parse(_ text: String, _ words: [String], _ start: Int, _ prefixStart: Int) -> (value: TimerName, end: Int, start: Int, signUTF16: Int?)? {
+        let name = Array(words.dropFirst(start).prefix(maximumWords).prefix { !closing.contains($0) })
+        return name.isEmpty ? nil : (TimerName(words: name), start + name.count, start, nil)
+    }
+    static func isClosed(_ words: [String], _ range: Range<Int>) -> Bool { range.upperBound < words.count }
+}
+typealias TimerNamePhrase = SpokenValuePhrase<TimerName>
+extension SpokenValuePhrase where Value == TimerName {
+    init() { self.init(parse: TimerName.parse, isClosed: TimerName.isClosed) }
+}
+
 enum ValueArgumentEvidence {
     static func arguments(in text: String, timings: [(word: String, start: Double, end: Double)]? = nil,
                           patterns: [PhrasePattern]) -> [DirectCommandSequence.Argument] {
@@ -586,6 +797,8 @@ enum ValueArgumentEvidence {
             + VolumeCommandPhrase().includingHistory().completeArguments(in: text, timings: timings, prefixes: owned(.youtubeVolumePhrase))
             + ChatSpeedPhrase().includingHistory().completeArguments(in: text, timings: timings, prefixes: owned(.setSpeedPhrase))
             + SetZoomPhrase().includingHistory().completeArguments(in: text, timings: timings, prefixes: owned(.setZoomPhrase))
+            + TimerLengthPhrase().completeArguments(in: text, timings: timings, prefixes: owned(.startTimerPhrase))
+            + TimerNamePhrase().completeArguments(in: text, timings: timings, prefixes: owned(.stopNamedTimerPhrase))
     }
     // OI-196: the same real parsers (Set zoom joined them for OI-178/OI-186), reporting each complete value's meaningful argument for
     // the transcript's shared argument colour. Presentation only. — Claude Opus 5.5
@@ -599,6 +812,8 @@ enum ValueArgumentEvidence {
             + VolumeCommandPhrase().includingHistory().presentedArguments(in: text, prefixes: owned(.youtubeVolumePhrase))
             + ChatSpeedPhrase().includingHistory().presentedArguments(in: text, prefixes: owned(.setSpeedPhrase))
             + SetZoomPhrase().includingHistory().presentedArguments(in: text, prefixes: owned(.setZoomPhrase))
+            + TimerLengthPhrase().presentedArguments(in: text, prefixes: owned(.startTimerPhrase))
+            + TimerNamePhrase().presentedArguments(in: text, prefixes: owned(.stopNamedTimerPhrase))
     }
 }
 
@@ -629,6 +844,9 @@ enum ValueArgumentContinuation {
         case .setZoomPhrase:
             let zoom = SetZoomPhrase()
             return { zoom.argumentMayContinue($0, vocabulary: VolumeCommandPhrase.zoomVocabulary) }
+        case .startTimerPhrase:
+            let timer = TimerLengthPhrase()
+            return { timer.argumentMayContinue($0, vocabulary: TimerLength.vocabulary) }
         default: return nil
         }
     }

@@ -81,6 +81,11 @@
       "value",
       "invalid"
     ],
+    "startTimerPhrase": [
+      "value",
+      "invalid",
+      "incomplete"
+    ],
     "lightBrightnessPhrase": [
       "min",
       "max",
@@ -3281,6 +3286,121 @@
         "owner": "integration",
         "dispatch": [],
         "refusal": "zero is not a zoom amount"
+      }
+    },
+    {
+      "id": "TIMER-01",
+      "slot": "startTimerPhrase",
+      "polarity": "positive",
+      "frames": [
+        "Start timer five"
+      ],
+      "text": "Start timer five hours",
+      "final": true,
+      "tags": [
+        "value"
+      ],
+      "note": "The number alone would be five minutes. It waits, so the unit can finish it.",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "startTimerPhrase:18000"
+        ]
+      }
+    },
+    {
+      "id": "TIMER-02",
+      "slot": "startTimerPhrase",
+      "polarity": "positive",
+      "text": "Set a timer for five",
+      "final": true,
+      "tags": [
+        "value"
+      ],
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "startTimerPhrase:300"
+        ]
+      }
+    },
+    {
+      "id": "TIMER-N1",
+      "slot": "startTimerPhrase",
+      "polarity": "negative",
+      "text": "Set timer five percent",
+      "final": true,
+      "tags": [
+        "invalid"
+      ],
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "a percentage is not a length of time"
+      }
+    },
+    {
+      "id": "TIMER-N2",
+      "slot": "startTimerPhrase",
+      "polarity": "negative",
+      "text": "Start timer",
+      "final": true,
+      "tags": [
+        "incomplete"
+      ],
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "no length was said"
+      }
+    },
+    {
+      "id": "TIMER-STOP-01",
+      "slot": "stopTimerPhrase",
+      "polarity": "positive",
+      "text": "Stop timer",
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "stopTimerPhrase"
+        ]
+      }
+    },
+    {
+      "id": "TIMER-STOP-N1",
+      "slot": "stopTimerPhrase",
+      "polarity": "negative",
+      "text": "The timer can stop",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "words are not the phrase"
+      }
+    },
+    {
+      "id": "TIMER-NAME-01",
+      "slot": "stopNamedTimerPhrase",
+      "polarity": "positive",
+      "text": "Stop named timer pasta",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "stopNamedTimerPhrase:pasta"
+        ]
+      }
+    },
+    {
+      "id": "TIMER-NAME-N1",
+      "slot": "stopNamedTimerPhrase",
+      "polarity": "negative",
+      "text": "Stop named timer",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "no name was said"
       }
     },
     {

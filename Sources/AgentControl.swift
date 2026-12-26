@@ -391,6 +391,24 @@ import Foundation
             return .init(result.confirmed ? .confirmed : (result.attempted ? .unknown : .unavailable),
                          ["lights": result.count], message: result.message)
         }
+        // The same owner as speech. A name chooses one of several timers, for either kind of stop.
+        add("timer.status") { [model] _ in
+            let result = await model.clockTimers.status()
+            guard let timers = result.timers else { return .init(.unavailable, message: result.message) }
+            return .init(.confirmed, ["timers": timers.map { ["name": $0.name ?? "", "state": $0.state.rawValue] }], message: result.message)
+        }
+        add("timer.start", "action", ["seconds": .integer(TimerLength.allowed)]) { [model] request in
+            try request.checkExpiry()
+            let result = try await model.performTimer(.start(seconds: request.integer("seconds")),
+                                                      valid: { request.current(at: Date().timeIntervalSince1970) })
+            return .init(result.confirmed ? .confirmed : (result.attempted ? .unknown : .unavailable), message: result.message)
+        }
+        operations["timer.stop"] = Operation(kind: "action", fields: [:], optionalFields: ["name": .text]) { [model] request in
+            try request.checkExpiry()
+            let result = try await model.performTimer(.stop(name: request.arguments["name"] as? String),
+                                                      valid: { request.current(at: Date().timeIntervalSince1970) })
+            return .init(result.confirmed ? .confirmed : (result.attempted ? .unknown : .unavailable), message: result.message)
+        }
         add("video.refresh", "action") { [model] _ in model.refreshVideoBridge(); return .init(.accepted) }
         add("video.playback", "read") { [model] _ in
             let playing = await withCheckedContinuation { continuation in

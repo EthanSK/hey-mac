@@ -109,10 +109,15 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     // then a running app's name. “Full screen Safari” is the Mac's own full screen. “Safari full
     // screen” keeps its earlier meaning: the full size from Agentic Mouse, in fullWindowPhrase.
     case quitAppPhrase, minimiseAppPhrase, fullScreenAppPhrase
+    // Ethan's “set timer X number of minutes … and have stop”. Clock on this Mac owns the timers.
+    // Two of these share the one Stop timer row: the plain phrase, and one followed by a name.
+    case startTimerPhrase, stopTimerPhrase, stopNamedTimerPhrase
+    var isTimer: Bool { self == .startTimerPhrase || self == .stopTimerPhrase || self == .stopNamedTimerPhrase }
     var isHueControl: Bool { self == .lightBrightnessPhrase || self == .lightColourPhrase }
     var isWindowSize: Bool { self == .leftHalfPhrase || self == .rightHalfPhrase || self == .topHalfPhrase || self == .bottomHalfPhrase || self == .fullWindowPhrase }
     var isAppAction: Bool { self == .quitAppPhrase || self == .minimiseAppPhrase || self == .fullScreenAppPhrase }
-    var supportsRepeatCount: Bool { self != .sendAgentFlowPhrase }
+    // One request starts or stops one timer. A second try could start a duplicate or stop another one.
+    var supportsRepeatCount: Bool { self != .sendAgentFlowPhrase && !isTimer }
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -162,6 +167,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .codexWidthHalfPhrase: return "Codex width half phrase"
         case .codexWidePhrase: return "Codex wide phrase"
         case .setSpeedPhrase: return "Set speed phrase"
+        case .startTimerPhrase: return "Start timer phrase"
+        case .stopTimerPhrase: return "Stop timer phrase"
+        case .stopNamedTimerPhrase: return "Stop named timer phrase"
         }
     }
     // Shown under the field. App prefixes are followed by an app name; both bring an app forward,
@@ -187,6 +195,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         // Chrome's own zoom range (ChromeZoomMath.range); other apps refuse an exact amount. — Claude Opus 5.5
         case .setZoomPhrase: return "Say a phrase followed by a zoom from 25 to 500 percent. Google Chrome only. \(historyHelp)"
         case .showChatPhrase: return "Say a phrase followed by the chat’s name. An approximate name works when it has one clear match."
+        case .startTimerPhrase: return "Say a phrase followed by a length, like “five”, “thirty seconds” or “one hour thirty minutes”. A number on its own means minutes."
+        case .stopTimerPhrase: return "Stops a ringing timer first, or the only running one. If you have several, say a name after “Stop named timer”."
+        case .stopNamedTimerPhrase: return "Say a phrase followed by the timer’s name in Clock, like “Stop named timer pasta”."
 
         default: return nil
         }
@@ -244,6 +255,11 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .codexWidthHalfPhrase: return "Codex width half"
         case .codexWidePhrase: return "Codex wide"
         case .setSpeedPhrase: return "Set speed"
+        case .startTimerPhrase: return "Start timer"
+        case .stopTimerPhrase: return "Stop timer"
+        // Not “Stop timer called …”: plain “Stop timer” would then have to wait for a
+        // possible name, even while a timer is ringing.
+        case .stopNamedTimerPhrase: return "Stop named timer"
         }
     }
     // Browser-video phrases go through Agent Flow Bridge and never reach Codex Voice.
@@ -264,7 +280,7 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     // Set zoom's percentage is such a value: “Set zoom” alone is unfinished, never a command.
     // — Claude Opus 5.5
     var takesSpokenArgument: Bool {
-        isHueControl || [.switchAppPhrase, .openAppPhrase, .showChatPhrase, .setSpeedPhrase, .setZoomPhrase,
+        isHueControl || [.startTimerPhrase, .stopNamedTimerPhrase, .switchAppPhrase, .openAppPhrase, .showChatPhrase, .setSpeedPhrase, .setZoomPhrase,
          .outputVolumePhrase, .spotifyVolumePhrase, .youtubeVolumePhrase, .rewindVideoPhrase].contains(self)
     }
     var settingsTitle: String {
@@ -278,7 +294,7 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     }
     var controlsMusic: Bool { [.pauseMusicPhrase, .playMusicPhrase, .spotifyVolumePhrase, .nextTrackPhrase].contains(self) }
     // Desktop phrases act on Mac apps and never reach Codex Voice either.
-    var controlsDesktop: Bool { isHueControl || isWindowSize || isAppAction || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
+    var controlsDesktop: Bool { isHueControl || isTimer || isWindowSize || isAppAction || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
     // Ethan's later “Actually, no … above unsilence” replaces Silence-first: the pair
     // follows the microphone rows, preserving every other row's relative order. — GPT-6.1 Sol
     static let voiceSlots = allCases.filter { !$0.controlsVideo && !$0.controlsMusic && !$0.controlsDesktop }
@@ -449,6 +465,12 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
             .agentFlowPhrase: ["Start Agent Flow": ["Start Agents flow", "Start Agentflow", "Start Agent flo", "Start Asian flow"]],
             .stopAgentFlowPhrase: ["Stop Agent Flow": ["Stop Agents flow", "Stop Agentflow", "Stop Agent flo", "Stop Asian flow"]],
             .sendAgentFlowPhrase: ["Send Agent Flow": ["Send Agents flow", "Send Agentflow", "Send Agent flo"]],
+            // “for” is part of the length, not the phrase, so “Set a timer for ten minutes” works.
+            .startTimerPhrase: ["Start timer": ["Start a timer", "Start the timer"],
+                                "Set timer": ["Set a timer", "Set the timer", "Set timer to", "Set the timer to"]],
+            .stopTimerPhrase: ["Stop timer": ["Stop the timer", "Stop my timer"],
+                               "Cancel timer": ["Cancel the timer", "Cancel my timer"]],
+            .stopNamedTimerPhrase: ["Stop named timer": ["Stop the named timer", "Stop name timer"]],
             // The prefix's spellings also extend every named-microphone phrase. The retired
             // stock text keeps its forms for anyone who re-adds it as a row. — Claude Opus 5.5
             .switchInputPhrase: ["Switch input": ["Switch the input", "Switch microphone", "Switch the microphone", "Switch mic", "Switch the mic", "Change input", "Change the input"],
@@ -525,6 +547,8 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .sendAgentFlowPhrase: return .sendAgentFlow
         case .codexWidthHalfPhrase, .codexWidePhrase: return .codexWidth
         case .setSpeedPhrase: return .setSpeed
+        case .startTimerPhrase: return .startTimer
+        case .stopTimerPhrase, .stopNamedTimerPhrase: return .stopTimer
         }
     }
 }
@@ -541,6 +565,7 @@ enum PhraseAction: String, CaseIterable {
     case setZoom // OI-178/OI-186 absolute Chrome zoom (“Set zoom 150”). — Claude Opus 5.5
     case muteChat, unmuteChat // OI-187 combined microphone and speaker commands. — Claude Opus 5.5
     case quitApp, minimiseApp, fullScreenApp
+    case startTimer, stopTimer
     // Former “brackets Codex” scope stays on the microphone/speed rows. Ethan's
     // 28 November exact Voice titles already name call playback/start/end. — GPT-6.1 Sol
     var settingsTitle: String {
@@ -586,6 +611,8 @@ enum PhraseAction: String, CaseIterable {
         case .sendAgentFlow: return "Send Agent Flow"
         case .codexWidth: return "Codex width"
         case .setSpeed: return "Set speed (Codex Voice)"
+        case .startTimer: return "Start timer"
+        case .stopTimer: return "Stop timer"
         }
     }
     var slots: [PhraseSlot] { PhraseSlot.allCases.filter { $0.action == self } }
@@ -813,6 +840,7 @@ enum PhraseList {
     static let unsilenced = "Unsilenced"
     private static let windowDirectionDefaultsKey = "windowDirectionDefaults20261224"
     private static let minimizeAppDefaultsKey = "minimizeAppDefault20261225"
+    private static let timerDefaultsKey = "timerPhrases20261226"
     private static let hueShortDefaultsKey = "hueLightShortPhrases20261224"
     private static let speakerSilenceDefaultsKey = "speakerSilencePhrase20261222"
     static let outputVolumePrimaryDefaultsKey = "outputVolumePrimary20261208"
@@ -915,7 +943,10 @@ enum PhraseList {
                                           (.topHalfPhrase, ["Window top"]), (.bottomHalfPhrase, ["Window bottom"]),
                                           (.fullWindowPhrase, ["Window full", "Window full screen", "Window fullscreen"])]),
             // Both spellings are editable rows, so each works with alternate spellings off.
-            (minimizeAppDefaultsKey, [(.minimiseAppPhrase, ["Minimize app"])])
+            (minimizeAppDefaultsKey, [(.minimiseAppPhrase, ["Minimize app"])]),
+            // “Set timer” and “Start timer” do the same thing, and so do Stop and Cancel. Each is an
+            // editable row that also works with alternate spellings off.
+            (timerDefaultsKey, [(.startTimerPhrase, ["Set timer"]), (.stopTimerPhrase, ["Cancel timer"])])
         ]
         for batch in batches where !defaults.bool(forKey: batch.key) {
             let saved = defaults.object(forKey: defaultsKey)
@@ -926,7 +957,7 @@ enum PhraseList {
                 return phrases + phrases.flatMap { dictionaries[slot.spellingKey(for: $0)] ?? [] }
             }.map(key))
             if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerUnsilencedDefaultsKey,
-                speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey].contains(batch.key) {
+                speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey, timerDefaultsKey].contains(batch.key) {
                 // An existing custom script keeps its exact phrase. Unknown custom-file state
                 // defers this batch until the normal loader can establish those owners.
                 guard let customPhrases else { continue }
@@ -1703,7 +1734,7 @@ struct PhrasePattern: Equatable {
         // Set zoom waits for its percentage like the other value prefixes. — Claude Opus 5.5
         return !slot.isHueControl && ![PhraseSlot.switchAppPhrase, .openAppPhrase, .showChatPhrase,
                  .spotifyVolumePhrase, .outputVolumePhrase, .youtubeVolumePhrase,
-                 .setSpeedPhrase, .setZoomPhrase].contains(slot)
+                 .setSpeedPhrase, .setZoomPhrase, .startTimerPhrase, .stopNamedTimerPhrase].contains(slot)
     }
     // Existing exact custom commands could already own these formerly unsupported durations.
     // Cache only derived recognition ownership, never a second editable phrase store. — GPT-6.1 Sol
@@ -1725,7 +1756,7 @@ struct PhrasePattern: Equatable {
     // the shorter Volume prefix does. Existing Zoom in/out owners retain their precedence.
     // Found and fixed by GPT-6.1 Sol.
     func reservingCustomValuePhrases(_ phrases: [String]) -> Self {
-        guard slot == .setZoomPhrase || slot?.isHueControl == true else { return self }
+        guard slot == .setZoomPhrase || slot?.isHueControl == true || slot == .startTimerPhrase || slot == .stopNamedTimerPhrase else { return self }
         return reservingCustomArguments(phrases, allowEmbeddedPrefix: true) { _, _ in true }
     }
     private func reservingCustomArguments(_ phrases: [String], allowEmbeddedPrefix: Bool = false, accepts: ([String], (start: Int, end: Int)) -> Bool) -> Self {

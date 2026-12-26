@@ -1318,6 +1318,7 @@ private extension SpokenCommandJournal.Phase {
         case .agentFlowPhrase: return agentFlowDetector.finalizationWait(over: range)
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.finalizationWait(over: range)
         case .sendAgentFlowPhrase: return sendAgentFlowDetector.finalizationWait(over: range)
+        case .stopTimerPhrase: return stopTimerDetector.finalizationWait(over: range)
         case .switchInputPhrase: return max(switchInputDetector.finalizationWait(over: range), switchInputNamedDetector.finalizationWait(over: range))
         case .zoomInPhrase: return zoomPhraseDetectors.finalizationWait(.zoomIn, range: range)
         case .zoomOutPhrase: return zoomPhraseDetectors.finalizationWait(.zoomOut, range: range)
@@ -1461,7 +1462,7 @@ private extension SpokenCommandJournal.Phase {
                         repeatAction(step)
                     }
                 }
-                let step = repetitions.begin(id: id, range: range, repeats: repeatCounts ?? CommandRepetition.enabled(command), requiresTimes: PhraseSlot(rawValue: action)?.repeatCountRequiresTimes == true, bareNumberIsArgument: PhraseSlot(rawValue: action)?.bareNumberIsArgument == true, valueArgument: [PhraseSlot.spotifyVolumePhrase.rawValue, PhraseSlot.outputVolumePhrase.rawValue, PhraseSlot.youtubeVolumePhrase.rawValue, PhraseSlot.setSpeedPhrase.rawValue, PhraseSlot.setZoomPhrase.rawValue, PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue].contains(action), discard: discard, command: command,
+                let step = repetitions.begin(id: id, range: range, repeats: repeatCounts ?? CommandRepetition.enabled(command), requiresTimes: PhraseSlot(rawValue: action)?.repeatCountRequiresTimes == true, bareNumberIsArgument: PhraseSlot(rawValue: action)?.bareNumberIsArgument == true, valueArgument: [PhraseSlot.spotifyVolumePhrase.rawValue, PhraseSlot.outputVolumePhrase.rawValue, PhraseSlot.youtubeVolumePhrase.rawValue, PhraseSlot.setSpeedPhrase.rawValue, PhraseSlot.setZoomPhrase.rawValue, PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue, PhraseSlot.startTimerPhrase.rawValue, PhraseSlot.stopNamedTimerPhrase.rawValue].contains(action), discard: discard, command: command,
                     revisionOwner: action, revisionCheck: check, sealedArgument: finalizedArgument && (action == PhraseSlot.showChatPhrase.rawValue || action == PhraseSlot.switchInputPhrase.rawValue),
                     serialGroup: serialGroup, firstDispatchBefore: dispatchBefore, spokenAt: spokenAt,
                     onInvalidCount: { invalidRepeatCount = true },
@@ -1788,6 +1789,61 @@ private extension SpokenCommandJournal.Phase {
             finishCommand(id, result.confirmed ? .confirmed : (result.attempted ? .unknown : .failedBeforeDispatch),
                           detail: result.message, hasDispatched: result.attempted)
         }
+    }
+
+    // A timer length or name is complete before it gets here (SpokenValuePhrase.isClosed). If its
+    // words still change afterwards, the first request is withdrawn. ClockTimers checks that right
+    // before it presses anything, and the new words never start or stop a second timer.
+    private func admitTimer<Value>(_ command: SpokenValuePhrase<Value>.Command, slot: PhraseSlot, target: String,
+                                   finalized: Bool, run: @escaping (UUID) -> Void) {
+        if let request = timerRequests[command.id] {
+            if command.invalid || request.target != target { repetitions.invalidateValue(request.root) }
+            return
+        }
+        guard !command.invalid, !command.revised else { return }
+        if let id = reserveSpeech(slot.rawValue, target: target, range: command.range, finalizedArgument: finalized,
+            measuredFinalizationWait: command.finalizationWait, serialGroup: "clock.timers", repeatCounts: false,
+            onAccepted: { timerRequests[command.id] = .init(root: $0, target: target) }, repeatAction: run) { run(id) }
+    }
+    private func requestTimer(_ slot: PhraseSlot, receipt id: UUID,
+                              _ work: @escaping (ClockTimers, SpokenDispatchPermission, () -> Bool) async -> ClockTimers.Result) {
+        Task { [weak self] in
+            guard let self else { return }
+            guard !quitting, commandAvailability.isEnabled(slot), repetitions.shouldRun(id),
+                  let permission = repetitions.dispatchPermission(for: id) else {
+                finishCommand(id, .superseded); return
+            }
+            let result = await work(clockTimers, permission) { [weak self] in
+                guard let self else { return false }
+                return !quitting && commandAvailability.isEnabled(slot)
+            }
+            finishCommand(id, result.confirmed ? .confirmed : (result.attempted ? .unknown : .failedBeforeDispatch),
+                          detail: result.message, hasDispatched: result.attempted)
+            // The stage only. Timer names stay out of diagnostics.
+            Diagnostics.shared.record("clock.timer.command", info: ["slot": slot.rawValue,
+                "result": result.confirmed ? "confirmed" : result.attempted ? "unknown" : "refused"])
+        }
+    }
+    func performTimer(_ request: TimerShortcutRequest, valid: () -> Bool = { true }) async throws -> ClockTimers.Result {
+        let slot: PhraseSlot
+        switch request {
+        case .start: slot = .startTimerPhrase
+        case .stop: slot = .stopTimerPhrase
+        }
+        func current() -> Bool { !quitting && commandAvailability.isEnabled(slot) && valid() }
+        guard current() else { return .refused("The timer command is unavailable.") }
+        switch request {
+        case .start(let seconds):
+            return await clockTimers.start(TimerLength(seconds: seconds), valid: current)
+        case .stop(let name):
+            let timer = name.map { TimerName(words: PhraseMatcher.words($0)) }
+            guard timer?.words.isEmpty != true else { throw HControlFailure.invalid("Name can’t be empty. Leave it out to stop the only timer.") }
+            return await clockTimers.stop(timer, valid: current)
+        }
+    }
+
+    private func requestStopTimer(receipt id: UUID) {
+        requestTimer(.stopTimerPhrase, receipt: id) { await $0.stop(permission: $1, valid: $2) }
     }
 
     private func requestYouTubeVolume(_ request: SpokenYouTubeVolume, receipt id: UUID) {
@@ -2343,6 +2399,15 @@ private extension SpokenCommandJournal.Phase {
     // rewriting any other saved phrase, deletion or off choice. — Claude Opus 5.5
     @Published var setZoomPhrase = PhraseSlot.setZoomPhrase.savedValue() {
         didSet { UserDefaults.standard.set(setZoomPhrase, forKey: PhraseSlot.setZoomPhrase.rawValue); updatePhrases() }
+    }
+    @Published var startTimerPhrase = PhraseSlot.startTimerPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(startTimerPhrase, forKey: PhraseSlot.startTimerPhrase.rawValue); updatePhrases() }
+    }
+    @Published var stopTimerPhrase = PhraseSlot.stopTimerPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(stopTimerPhrase, forKey: PhraseSlot.stopTimerPhrase.rawValue); updatePhrases() }
+    }
+    @Published var stopNamedTimerPhrase = PhraseSlot.stopNamedTimerPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(stopNamedTimerPhrase, forKey: PhraseSlot.stopNamedTimerPhrase.rawValue); updatePhrases() }
     }
     // Extra explicit phrases listed below each section's main phrase (Ethan, 14 November 2026).
     // One store serves both the + rows and slash entry; each main phrase keeps its existing key.
@@ -3058,6 +3123,12 @@ private extension SpokenCommandJournal.Phase {
     private var brightnessDetector = HuePhrase(hue: .lightBrightnessPhrase)
     private var colourDetector = HuePhrase(hue: .lightColourPhrase)
     private var hueRoots: [UUID: UUID] = [:]
+    var clockTimers = ClockTimers() // Tests give this a fake Clock.
+    private var startTimerDetector = TimerLengthPhrase()
+    private var stopTimerDetector = StandaloneWake()
+    private var stopNamedTimerDetector = TimerNamePhrase()
+    private struct TimerRequest { let root: UUID; let target: String }
+    private var timerRequests: [UUID: TimerRequest] = [:]
     private var youtubeVolumeDetector = VolumeCommandPhrase().includingHistory()
     // Near misses stay in history only. An amount without a configured prefix never
     // replaces Ethan’s Last Command, which belongs to actual attempts. There is
@@ -3490,6 +3561,9 @@ private extension SpokenCommandJournal.Phase {
         case .zoomInPhrase: return \.zoomInPhrase
         case .zoomOutPhrase: return \.zoomOutPhrase
         case .setZoomPhrase: return \.setZoomPhrase
+        case .startTimerPhrase: return \.startTimerPhrase
+        case .stopTimerPhrase: return \.stopTimerPhrase
+        case .stopNamedTimerPhrase: return \.stopNamedTimerPhrase
         }
     }
     var controlPhrases: [String] { VoiceAudioPhrase.allCases.flatMap { $0.slots.flatMap { patterns(for: $0).map(\.text) } } }
@@ -5697,6 +5771,8 @@ private extension SpokenCommandJournal.Phase {
         setZoomDetector.reset()
         outputVolumeDetector.reset()
         hueRoots.removeAll()
+        startTimerDetector.reset(); stopTimerDetector.reset(); stopNamedTimerDetector.reset()
+        timerRequests.removeAll()
         brightnessDetector.reset()
         colourDetector.reset()
         youtubeVolumeDetector.reset()
@@ -5733,7 +5809,7 @@ private extension SpokenCommandJournal.Phase {
             customScriptPhrases?.command(for: $0) != nil
         }
         let savedScripts = (customScriptPhrases?.entries ?? []).flatMap(\.phrases)
-        for slot in PhraseSlot.allCases where slot.isHueControl {
+        for slot in PhraseSlot.allCases where slot.isHueControl || slot.isTimer {
             configuredPatterns[slot] = configuredPatterns[slot]?.compactMap { pattern in
                 guard customScriptPhrases?.command(for: pattern.text) == nil else { return nil }
                 return pattern.reservingCustomValuePhrases(savedScripts)
@@ -6764,6 +6840,9 @@ private extension SpokenCommandJournal.Phase {
         outputVolumeDetector.audio(level: level, seconds: seconds, at: audioTime)
         brightnessDetector.audio(level: level, seconds: seconds, at: audioTime)
         colourDetector.audio(level: level, seconds: seconds, at: audioTime)
+        startTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
+        stopTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
+        stopNamedTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
         youtubeVolumeDetector.audio(level: level, seconds: seconds, at: audioTime)
         speakerOutputDetector.audio(level: level, seconds: seconds, at: audioTime)
         appCommandDetector.audio(level: level, seconds: seconds, at: audioTime)
@@ -7145,6 +7224,9 @@ private extension SpokenCommandJournal.Phase {
         outputVolumeDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         brightnessDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         colourDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
+        startTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
+        stopTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
+        stopNamedTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         youtubeVolumeDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         speakerOutputDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         appCommandDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, occurrenceTimings: occurrenceTimings)
@@ -7181,6 +7263,7 @@ private extension SpokenCommandJournal.Phase {
         case .agentFlowPhrase: return agentFlowDetector.permitsFixedRepeat(in: range)
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.permitsFixedRepeat(in: range)
         case .sendAgentFlowPhrase: return sendAgentFlowDetector.permitsFixedRepeat(in: range)
+        case .stopTimerPhrase: return stopTimerDetector.permitsFixedRepeat(in: range)
         case .switchInputPhrase: return switchInputNamedDetector.permitsFixedRepeat(in: range)
         // Voice audio and app requests carry their own admission checks.
         // Values have a separate revision owner. Bare input and chat titles
@@ -7189,6 +7272,7 @@ private extension SpokenCommandJournal.Phase {
              .muteChatPhrase, .unmuteChatPhrase,
              .switchAppPhrase, .openAppPhrase, .showChatPhrase, .spotifyVolumePhrase,
              .outputVolumePhrase, .youtubeVolumePhrase, .lightBrightnessPhrase, .lightColourPhrase, .setSpeedPhrase, .setZoomPhrase, .codexWidePhrase,
+             .startTimerPhrase, .stopNamedTimerPhrase,
              .codexWidthHalfPhrase: return false
         }
     }
@@ -7271,7 +7355,7 @@ private extension SpokenCommandJournal.Phase {
         }
         let transcript = commandContext.text
         defer {
-            if finalValueFrame { spotifyVolumeDetector.endUtterance(); outputVolumeDetector.endUtterance(); speedDetector.endUtterance(); setZoomDetector.endUtterance(); youtubeVolumeDetector.endUtterance(); brightnessDetector.endUtterance(); colourDetector.endUtterance(); finalValueFrame = false }
+            if finalValueFrame { spotifyVolumeDetector.endUtterance(); outputVolumeDetector.endUtterance(); speedDetector.endUtterance(); setZoomDetector.endUtterance(); youtubeVolumeDetector.endUtterance(); brightnessDetector.endUtterance(); colourDetector.endUtterance(); startTimerDetector.endUtterance(); stopNamedTimerDetector.endUtterance(); finalValueFrame = false }
         }
         // REGRESSION ORDER-R9 (Astra finding 4): every family used to reserve and start inside its
         // own poll, in a fixed family order. Next track was polled before Music, so “Pause music
@@ -7361,6 +7445,9 @@ private extension SpokenCommandJournal.Phase {
             outputVolumeDetector.cancelPending(prefixes: patterns(for: .outputVolumePhrase), endPatterns: endPatterns)
             brightnessDetector.cancelPending(prefixes: patterns(for: .lightBrightnessPhrase), endPatterns: endPatterns)
             colourDetector.cancelPending(prefixes: patterns(for: .lightColourPhrase), endPatterns: endPatterns)
+            startTimerDetector.cancelPending(prefixes: patterns(for: .startTimerPhrase), endPatterns: endPatterns)
+            stopTimerDetector.cancelPending(patterns: patterns(for: .stopTimerPhrase), endPatterns: endPatterns)
+            stopNamedTimerDetector.cancelPending(prefixes: patterns(for: .stopNamedTimerPhrase), endPatterns: endPatterns)
             youtubeVolumeDetector.cancelPending(prefixes: patterns(for: .youtubeVolumePhrase), endPatterns: endPatterns)
             speakerOutputDetector.cancelPending(patterns: activeSpeakerCommands.map(\.pattern), endPatterns: endPatterns)
             appCommandDetector.consumeAll(switchPrefixes: patterns(for: .switchAppPhrase), openPrefixes: patterns(for: .openAppPhrase))
@@ -7627,6 +7714,32 @@ private extension SpokenCommandJournal.Phase {
                 starts.add(covering: command.range) { [self] in admitHue(command, slot: slot) }
             }
         }
+        for command in startTimerDetector.poll(at: Diagnostics.now, prefixes: patterns(for: .startTimerPhrase),
+            freshWordsFrom: commandContext.prefixCount, utteranceEnded: utteranceEnded) {
+            standaloneWake.cancelPending(patterns: wakePatterns, endPatterns: [command.pattern])
+            starts.add(covering: command.range) { [self] in
+                admitTimer(command, slot: .startTimerPhrase, target: String(command.value.seconds), finalized: utteranceEnded) { [weak self] id in
+                    self?.requestTimer(.startTimerPhrase, receipt: id) { await $0.start(command.value, permission: $1, valid: $2) }
+                }
+            }
+        }
+        for command in stopNamedTimerDetector.poll(at: Diagnostics.now, prefixes: patterns(for: .stopNamedTimerPhrase),
+            freshWordsFrom: commandContext.prefixCount, utteranceEnded: utteranceEnded) {
+            standaloneWake.cancelPending(patterns: wakePatterns, endPatterns: [command.pattern])
+            starts.add(covering: command.range) { [self] in
+                admitTimer(command, slot: .stopNamedTimerPhrase, target: command.value.text, finalized: utteranceEnded) { [weak self] id in
+                    self?.requestTimer(.stopNamedTimerPhrase, receipt: id) { await $0.stop(command.value, permission: $1, valid: $2) }
+                }
+            }
+        }
+        if utteranceEnded, commandAvailability.isEnabled(.startTimerPhrase), startTimerDetector.takeLengthHelp() {
+            noteLastCommandTakeover(nil)
+            latestCommandID = nil
+            lastCommandMessage = "Timer · Length needed"
+            lastCommandDetail = "Say a length after Start timer or Set timer. Five means five minutes. You can also say thirty seconds or one hour."
+            Diagnostics.shared.record("command.history", info: ["command": "Start timer", "result": "Not run",
+                "summary": "Timer · Length needed", "display": "true"])
+        }
         if finalValueFrame { reportUnclaimedVolumeAmount() }
         if let first = showPatterns.first,
            showVoiceDetector.poll(at: Diagnostics.now, phrase: first.text, similar: first.similar,
@@ -7778,6 +7891,14 @@ private extension SpokenCommandJournal.Phase {
                         self.finishCommand(step, result == .confirmed ? .confirmed : .unknown, detail: detail)
                     }
                 }
+            }
+        }
+        let timerStops = recordingOccurrences(.stopTimerPhrase, detector: &stopTimerDetector)
+        if !timerStops.isEmpty { standaloneWake.cancelPending(patterns: wakePatterns, endPatterns: patterns(for: .stopTimerPhrase)) }
+        for words in timerStops {
+            starts.add(covering: words) { [self] in
+                if let id = reserveSpeech(PhraseSlot.stopTimerPhrase.rawValue, range: words, serialGroup: "clock.timers", repeatCounts: false,
+                    repeatAction: { [weak self] id in self?.requestStopTimer(receipt: id) }) { requestStopTimer(receipt: id) }
             }
         }
         let flowStarts = recordingOccurrences(.agentFlowPhrase, detector: &agentFlowDetector)

@@ -142,7 +142,7 @@ import Darwin
             // percentage (ZoomRequest.receiptTarget), so either form is valid there. — Claude Opus 5.5
             let optionalValue = [PhraseSlot.zoomInPhrase.rawValue, PhraseSlot.zoomOutPhrase.rawValue].contains(action)
             guard supported.contains(action), supplied.count <= 160,
-                  optionalValue || (action == "app" || action == "speakerOutput" || [PhraseSlot.spotifyVolumePhrase.rawValue, PhraseSlot.outputVolumePhrase.rawValue, PhraseSlot.youtubeVolumePhrase.rawValue, PhraseSlot.setSpeedPhrase.rawValue, PhraseSlot.setZoomPhrase.rawValue, PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue].contains(action)) == !supplied.isEmpty else { print("invalid"); exit(2) }
+                  optionalValue || (action == "app" || action == "speakerOutput" || [PhraseSlot.spotifyVolumePhrase.rawValue, PhraseSlot.outputVolumePhrase.rawValue, PhraseSlot.youtubeVolumePhrase.rawValue, PhraseSlot.setSpeedPhrase.rawValue, PhraseSlot.setZoomPhrase.rawValue, PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue, PhraseSlot.startTimerPhrase.rawValue, PhraseSlot.stopNamedTimerPhrase.rawValue].contains(action)) == !supplied.isEmpty else { print("invalid"); exit(2) }
             let target: String
             switch action {
             case "app": target = AppNameSpellings(saved: UserDefaults.standard.object(forKey: AppNameSpellings.defaultsKey)).commandTarget(supplied)
@@ -164,6 +164,12 @@ import Darwin
             case PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue:
                 guard let slot = PhraseSlot(rawValue: action), HueChange.fromReceipt(supplied, slot: slot) != nil else { print("invalid"); exit(2) }
                 target = supplied
+            case PhraseSlot.startTimerPhrase.rawValue:
+                // The receipt is the whole length in seconds.
+                guard let seconds = Int(supplied), seconds >= 0 else { print("invalid"); exit(2) }
+                target = String(seconds)
+            case PhraseSlot.stopNamedTimerPhrase.rawValue:
+                target = PhraseMatcher.words(supplied).joined(separator: " ")
             case PhraseSlot.youtubeVolumePhrase.rawValue:
                 // Same receipt rules as Output volume, including relative:±N. — Claude Opus 5.5
                 guard let value = VolumeAdjustment.receipt(supplied) else { print("invalid"); exit(2) }
@@ -623,6 +629,12 @@ struct HelloChatApp: App {
         HChatShortcutActions.handler = { [weak model] action in
             guard let model else { throw HChatShortcutError.unavailable }
             return try await model.performShortcut(action)
+        }
+        HChatShortcutActions.timerHandler = { [weak model] action in
+            guard let model else { throw HChatShortcutError.unavailable }
+            let result = try await model.performTimer(action)
+            guard result.confirmed else { throw BridgeError.message(result.message) }
+            return result.message
         }
     }
     var body: some Scene {
@@ -1743,6 +1755,8 @@ private extension PhraseSlot {
         case .backPhrase: return "Say “Go back” to send the standard Back mouse button, like Agentic Mouse. The active app decides how to handle it."
         case .forwardPhrase: return "Say “Go forward” or “Go forth” to send the standard Forward mouse button, like Agentic Mouse. The active app decides how to handle it."
         case .youtubeVolumePhrase: return "Sets the chosen YouTube player’s volume from 0 to 100 through Agent Flow. \(PhraseSlot.volumeChangeHelp) \(PhraseSlot.youtubeVolumePhrase.historyHelp) Playing, paused and mute states stay the same. Requires the updated bridge and extension."
+        case .startTimerPhrase: return "Starts a timer in the Mac’s Clock app. Say “Start timer five” for five minutes, or add seconds, minutes or hours. Choose a length under 24 hours. Clock can open behind your other windows. Needs Accessibility access."
+        case .stopTimerPhrase, .stopNamedTimerPhrase: return "Stops a ringing timer first, even one you started in Clock. Otherwise, it cancels the only running timer. With several, say “Stop named timer” and its name. Alarms aren’t touched. Needs Accessibility access."
         case .lightBrightnessPhrase, .lightColourPhrase:
             return (example ?? "") + " Only lights that are on and available change. Pause lighting effects first."
         case .outputVolumePhrase: return "Sets the current Mac output volume from 0 to 100. \(PhraseSlot.volumeChangeHelp) \(PhraseSlot.outputVolumePhrase.historyHelp) Microphone, alerts, playback and output selection aren’t changed. Outputs without software volume keep their own volume control."
@@ -2235,7 +2249,7 @@ struct CommandPhrasesView: View {
                     Text("On: searches the current Codex sidebar’s pinned chats. Off: includes other local Codex chats. Similar names need a clear best match. This opens the chat without starting Voice.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let slot = slots.first(where: { $0 == .switchAppPhrase || $0 == .spotifyVolumePhrase || $0 == .outputVolumePhrase || $0 == .youtubeVolumePhrase || $0 == .setSpeedPhrase || $0 == .setZoomPhrase || $0.isHueControl || $0.isAppAction }), let example = slot.example {
+                if let slot = slots.first(where: { $0 == .switchAppPhrase || $0 == .spotifyVolumePhrase || $0 == .outputVolumePhrase || $0 == .youtubeVolumePhrase || $0 == .setSpeedPhrase || $0 == .setZoomPhrase || $0.isHueControl || $0.isTimer || $0.isAppAction }), let example = slot.example {
                     Text(example).font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 16) {

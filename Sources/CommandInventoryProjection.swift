@@ -287,6 +287,9 @@ private extension PhraseSlot {
         case .lightBrightnessPhrase: return "1…100% or plus/minus 1…100 percentage points, or undo/redo"
         case .lightColourPhrase: return HueColour.allCases.map(\.rawValue).joined(separator: "/") + " or plus/minus 1…100% of a turn, or undo/redo"
         case .setZoomPhrase: return "25…500% or undo/redo (Chrome tab)"
+        case .startTimerPhrase: return "[for] number (minutes), or hours/minutes/seconds such as “one hour thirty minutes” or “half an hour”, up to 23:59:59"
+        case .stopTimerPhrase: return "no argument; a ringing timer first, otherwise the only running one"
+        case .stopNamedTimerPhrase: return "the timer’s name in Clock, up to \(TimerName.maximumWords) words"
         case .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase: return "running app name BEFORE the phrase (Agentic Mouse)"
         case .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase: return "running app name AFTER the phrase, up to \(AppCommandDetector.maximumNameWords) words; “app” is optional"
         case .switchAppPhrase, .openAppPhrase: return "app name, up to \(AppCommandDetector.maximumNameWords) words"
@@ -324,6 +327,8 @@ private extension PhraseSlot {
         case .lightBrightnessPhrase, .lightColourPhrase: return ["hue.adjust"]
         case .outputVolumePhrase: return ["output.volume"]
         case .youtubeVolumePhrase: return ["video.volume"]
+        case .startTimerPhrase: return ["timer.start", "timer.status"]
+        case .stopTimerPhrase, .stopNamedTimerPhrase: return ["timer.stop", "timer.status"]
         default: return []
         }
     }

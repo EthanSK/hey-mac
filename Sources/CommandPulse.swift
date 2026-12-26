@@ -75,6 +75,8 @@ struct CommandPulse: Equatable {
         case .agentFlowPhrase: hue = .jade
         case .stopAgentFlowPhrase: hue = .coral
         case .sendAgentFlowPhrase: hue = .azure
+        case .startTimerPhrase: hue = .mint
+        case .stopTimerPhrase, .stopNamedTimerPhrase: hue = .rose
         case .codexWidthHalfPhrase, .codexWidePhrase, nil: hue = .violet
         }
         return Self(id: command.id, suggested: hue)

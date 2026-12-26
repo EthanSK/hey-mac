@@ -73,6 +73,7 @@ What a compliant client receives is fixed: the instructions string in the handsh
 
 ## Actions and settings
 
+- `timer.start`, `timer.stop` and `timer.status` use the Mac’s Clock app through the same owner as the Timer voice commands. Start and stop each press once and read Clock back. `unknown` must never be retried automatically. `timer.status` never opens Clock. See the [agent guide](../Resources/AgentGuide.md).
 - For Philips Hue brightness and colour, see the [agent guide](../Resources/AgentGuide.md). `hue.targets` reads the local bridge without changing a lamp. `hue.adjust` shares the voice command’s light selection, verification and undo history. The separate Lights Action switches control ongoing effects.
 
 - `desktop.snapStatus` checks Agentic Mouse without performing a resize. `desktop.snap` accepts `bundleId` and `placement` (`left`, `right`, `top`, `bottom` or `full`). Top and bottom require Agentic Mouse 1.4.23 or later. It requires one running match and delegates placement to Agentic Mouse 1.3.65 or later. No app launch or frontmost fallback. An unconfirmed result must never be automatically replayed.

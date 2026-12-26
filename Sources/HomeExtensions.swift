@@ -59,12 +59,13 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
 // Shared commands belong to the Mac even when the current player is Spotify
 // or the frontmost app is Chrome. Partition the existing catalogue once. — GPT-6.3 Astra
 enum MacCommandGroup: String, CaseIterable, Identifiable {
-    case music, sound, desktop
+    case music, sound, timer, desktop
     var id: String { rawValue }
     var title: String {
         switch self {
         case .music: "Music"
         case .sound: "Sound and input"
+        case .timer: "Timer"
         case .desktop: "Apps and navigation"
         }
     }
@@ -72,6 +73,7 @@ enum MacCommandGroup: String, CaseIterable, Identifiable {
         switch self {
         case .music: "playpause"
         case .sound: "speaker.wave.2"
+        case .timer: "timer"
         case .desktop: "macwindow"
         }
     }
@@ -81,6 +83,7 @@ enum MacCommandGroup: String, CaseIterable, Identifiable {
             switch command.slots.first {
             case .switchInputPhrase, .outputVolumePhrase: return Self.sound
             case let slot? where slot.controlsMusic: return Self.music
+            case let slot? where slot.isTimer: return Self.timer
             default: return Self.desktop
             }
         }

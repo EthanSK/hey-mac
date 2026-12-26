@@ -504,6 +504,69 @@ import XCTest
         _ = await model.commandFixtureTeardown()
     }
 
+    // Only the simulated dispatch sink runs. No Clock window, alert or timer is touched.
+    func testTimerCommandsThroughSpeech() async throws {
+        let model = try model(Effects(), timing: false)
+        var runs: [String] = []
+        XCTAssertTrue(model.recordCommandFixtureDispatch { action, target, _ in runs.append(action + (target.isEmpty ? "" : "=" + target)) })
+        _ = try XCTUnwrap(model.armCommandFixtureIsolation())
+        model.soundEffects = false
+        model.commandFixtureRunningModel(.nemotron560)
+        let start = PhraseSlot.startTimerPhrase.rawValue, stop = PhraseSlot.stopTimerPhrase.rawValue, named = PhraseSlot.stopNamedTimerPhrase.rawValue
+        func check(_ speech: String, beforeEnd: [String] = [], _ expected: [String]) async throws {
+            runs.removeAll()
+            let words: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
+                (word, 1 + Double(i) * 0.15, 1.12 + Double(i) * 0.15)
+            }
+            let now = Diagnostics.now
+            for i in 1...words.count {
+                let partial = Array(words.prefix(i)), last = try XCTUnwrap(partial.last).end
+                XCTAssertTrue(model.commandFixtureFrame(partial.map(\.word).joined(separator: " "), reset: i == 1,
+                    timings: partial, capturedAt: now, inputAudioTime: last, liveDeadline: now + 3,
+                    nativeCustomGrouping: true, audioTime: last))
+            }
+            XCTAssertEqual(runs, beforeEnd, "Before the end: " + speech)
+            let end = try XCTUnwrap(words.last).end + 0.4
+            for _ in 0..<2 {
+                XCTAssertTrue(model.commandFixtureFrame(speech, timings: words, finalized: true, capturedAt: now,
+                    inputAudioTime: end, liveDeadline: now + 3, nativeCustomGrouping: true, audioTime: end))
+                await model.commandFixtureEndingTask?.value
+            }
+            XCTAssertEqual(runs, expected, speech)
+        }
+        // A number can still become hours, so nothing starts until the words are finished.
+        try await check("start timer five", [start + "=300"])
+        try await check("set timer five hours", [start + "=18000"])
+        try await check("set a timer for twenty five minutes", [start + "=1500"])
+        try await check("set timer one hour thirty minutes", [start + "=5400"])
+        try await check("set timer ten seconds", beforeEnd: [start + "=10"], [start + "=10"])
+        // The Clock owner says why zero can't start.
+        try await check("start timer zero", [start + "=0"])
+        // One occurrence never becomes several timers.
+        try await check("set timer five minutes two times", [])
+        // Stopping never waits.
+        try await check("stop timer", beforeEnd: [stop], [stop])
+        try await check("cancel the timer", beforeEnd: [stop], [stop])
+        try await check("stop timer two times", beforeEnd: [stop], [stop])
+        try await check("stop named timer pasta", [named + "=pasta"])
+        try await check("set timer five minutes stop timer", beforeEnd: [start + "=300", stop], [start + "=300", stop])
+        for phrase in ["set timer", "start timer minus five", "the timer is five minutes", "set timer five percent", "stop named timer", "stop the clock"] {
+            try await check(phrase, [])
+        }
+        try await check("set timer five miles", [])
+        XCTAssertEqual(model.lastCommandMessage, "Timer · Length needed")
+        try await check("set timer", [])
+        XCTAssertEqual(model.lastCommandMessage, "Timer · Length needed")
+        let home = try XCTUnwrap(HomeCommand.containing(.stopTimerPhrase))
+        model.setCommandEnabled(false, command: home)
+        try await check("stop timer", [])
+        try await check("stop named timer pasta", [])
+        try await check("start timer five", [start + "=300"])
+        model.setCommandEnabled(true, command: home)
+        try await check("stop timer", beforeEnd: [stop], [stop])
+        await model.notificationReplies.shutdown()
+    }
+
     func testHueValueCommandsThroughSpeech() async throws {
         let model = try model(Effects(), timing: true)
         var runs: [String] = []

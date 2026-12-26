@@ -263,6 +263,15 @@ write("MinimiseApp", mix(0.27, (0, 1, reed(0.15, glide(900, 240, 0.15, 1.5), 2, 
                          (0.19, 0.6, strike(1567.98, 0.07, FELT, 35))))
 # Full screen: one low root opens overtone by overtone until it fills the space.
 write("FullScreenApp", bloom(0.44, 220, range(1, 9), 0.032, arc(0.01, 0.27, 11)))
+# Start timer: three quick winds of a kitchen timer, then its bell answers.
+write("StartTimer", mix(0.42, (0, 0.6, click(1500, 120, 61)), (0.06, 0.7, click(1800, 120, 62)), (0.12, 0.8, click(2150, 120, 63)),
+                        (0.18, 1, strike(1318.51, 0.23, DOORBELL, 14))))
+# Stop timer: the same bell, caught by a hand straight away.
+write("StopTimer", mix(0.26, (0, 1, strike(1318.51, 0.08, DOORBELL, 26)), (0.075, 0.9, click(520, 80, 64)),
+                       (0.1, 0.7, strike(329.63, 0.15, FELT, 24))))
+# Stop named timer: two bells, and the second one is caught.
+write("StopNamedTimer", mix(0.34, (0, 0.7, strike(987.77, 0.1, DOORBELL, 24)), (0.085, 1, strike(1318.51, 0.08, DOORBELL, 26)),
+                            (0.16, 0.9, click(520, 80, 65)), (0.185, 0.7, strike(329.63, 0.15, FELT, 24))))
 
 
 # Window sizes slide to an edge and land on a tile. Left falls to a low tile and right rises to a

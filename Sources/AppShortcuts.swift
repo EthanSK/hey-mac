@@ -7,6 +7,11 @@ enum HChatShortcutAction: String, CaseIterable {
     case start, end, muteMicrophone, unmuteMicrophone, silenceSpeakers, unsilenceSpeakers, ultrafast, status
 }
 
+enum TimerShortcutRequest: Equatable {
+    case start(seconds: Int)
+    case stop(name: String?)
+}
+
 enum HChatShortcutError: LocalizedError {
     case unavailable
     var errorDescription: String? { "Open Hey Mac, then try again." }
@@ -17,6 +22,11 @@ enum HChatShortcutError: LocalizedError {
     // intent declarations independent also lets packaging extract their metadata
     // from this actual file, and tests run every route without a microphone/key.
     static var handler: ((HChatShortcutAction) async throws -> String)?
+    static var timerHandler: ((TimerShortcutRequest) async throws -> String)?
+    static func performTimer(_ request: TimerShortcutRequest) async throws -> String {
+        guard let timerHandler else { throw HChatShortcutError.unavailable }
+        return try await timerHandler(request)
+    }
     static func perform(_ action: HChatShortcutAction) async throws -> String {
         guard let handler else { throw HChatShortcutError.unavailable }
         return try await handler(action)
@@ -87,6 +97,24 @@ struct ChatStatusIntent: AppIntent {
     }
 }
 
+struct StartClockTimerIntent: AppIntent {
+    static var title: LocalizedStringResource = "Start timer"
+    static var description = IntentDescription("Start a timer in the Mac’s Clock app.")
+    @Parameter(title: "Length in seconds", default: 300) var seconds: Int
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: try await HChatShortcutActions.performTimer(.start(seconds: seconds)))
+    }
+}
+
+struct StopClockTimerIntent: AppIntent {
+    static var title: LocalizedStringResource = "Stop timer"
+    static var description = IntentDescription("Stop a Clock timer. Give its name when several timers are running.")
+    @Parameter(title: "Timer name") var name: String?
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: try await HChatShortcutActions.performTimer(.stop(name: name)))
+    }
+}
+
 struct HChatShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartChatIntent(), phrases: ["Start a chat with \(.applicationName)"],
@@ -105,5 +133,9 @@ struct HChatShortcuts: AppShortcutsProvider {
                     shortTitle: "Voice Ultrafast", systemImageName: "bolt.fill")
         AppShortcut(intent: ChatStatusIntent(), phrases: ["Get chat status with \(.applicationName)"],
                     shortTitle: "Chat status", systemImageName: "info.circle")
+        AppShortcut(intent: StartClockTimerIntent(), phrases: ["Start a timer with \(.applicationName)"],
+                    shortTitle: "Start timer", systemImageName: "timer")
+        AppShortcut(intent: StopClockTimerIntent(), phrases: ["Stop a timer with \(.applicationName)"],
+                    shortTitle: "Stop timer", systemImageName: "stop.circle")
     }
 }

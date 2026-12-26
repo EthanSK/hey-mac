@@ -216,6 +216,7 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
         // Zoom in/out sweeps. Asset from scripts/make-feedback-sounds.py. — Claude Opus 5.5
         case setZoom = "SetZoom"
         case quitApp = "QuitApp", minimiseApp = "MinimiseApp", fullScreenApp = "FullScreenApp"
+        case startTimer = "StartTimer", stopTimer = "StopTimer", stopNamedTimer = "StopNamedTimer"
     }
     // Ethan's “own sound effects” follow the existing removable command, not the
     // common micLight dispatch key, a room UUID or the spelling that matched.
@@ -653,6 +654,9 @@ extension PhraseSlot {
         case .sendAgentFlowPhrase: return .sendAgentFlow
         case .codexWidthHalfPhrase: return .codexWidthHalf
         case .codexWidePhrase: return .codexWide
+        case .startTimerPhrase: return .startTimer
+        case .stopTimerPhrase: return .stopTimer
+        case .stopNamedTimerPhrase: return .stopNamedTimer
         }
     }
     var soundTitle: String {

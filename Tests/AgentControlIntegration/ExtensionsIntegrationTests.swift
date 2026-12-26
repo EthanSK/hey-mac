@@ -455,6 +455,7 @@ import XCTest
         XCTAssertEqual(HomeIntegration.spotify.commands.flatMap(\.slots), [.spotifyVolumePhrase])
         XCTAssertEqual(Set(HomeIntegration.video.commands.flatMap(\.slots)), Set(PhraseSlot.videoSlots + [.setZoomPhrase]))
         XCTAssertEqual(Set(MacCommandGroup.music.commands.flatMap(\.slots)), [.pauseMusicPhrase, .playMusicPhrase, .nextTrackPhrase])
+        XCTAssertEqual(MacCommandGroup.timer.commands.map(\.slots), [[.startTimerPhrase], [.stopTimerPhrase, .stopNamedTimerPhrase]])
         XCTAssertTrue(Set(MacCommandGroup.desktop.commands.flatMap(\.slots)).isSuperset(of: [.zoomInPhrase, .zoomOutPhrase]))
         XCTAssertEqual(Set(all.map { CommandPulse.home($0).id }).count, all.count)
         XCTAssertEqual(CommandPulse.spoken(MicLightAction.key, cue: nil), .micLight)
@@ -1231,6 +1232,34 @@ import XCTest
         XCTAssertEqual(rooms.state,.confirmed)
         client.disconnected()
         XCTAssertFalse(client.canEnable)
+    }
+
+    func testTimerSectionRendersInBothAppearances() async throws {
+        let model = try fixture()
+        let visibility = CommandGroupVisibility()
+        XCTAssertTrue(visibility.shows(MacCommandGroup.timer.section))
+        for group in MacCommandGroup.allCases where group != .timer {
+            visibility.set(false, for: group.section)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 550),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let view = NSHostingView(rootView: Form { MacCommands(model: model) }
+                .hchatForm().environment(visibility).environment(\.colorScheme, scheme))
+            window.contentView = view
+            for _ in 0..<5 { view.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(16)) }
+            XCTAssertFalse(window.isVisible)
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            if let dir = ProcessInfo.processInfo.environment["HCHAT_COMMAND_SETTINGS_CAPTURE_DIR"] {
+                let name = scheme == .dark ? "timer-dark.png" : "timer-light.png"
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            }
+        }
+        await model.notificationReplies.shutdown()
     }
 
     func testSharedLightsRenderProgressAndWaitingOnSmallHome() async throws {

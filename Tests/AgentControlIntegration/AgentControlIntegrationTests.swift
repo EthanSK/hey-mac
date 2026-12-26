@@ -289,6 +289,41 @@ final class AgentControlIntegrationTests: XCTestCase {
         await model.notificationReplies.shutdown()
         await reloaded.notificationReplies.shutdown()
     }
+    @MainActor func testTimerAgentOperationsUseClockAndRespectDisabledCommands() async throws {
+        try requireIsolatedHome()
+        let model = GateModel(enableSpotifyControl: false)
+        let target = ClockTimers.Target(pid: 1, launchedAt: Date())
+        let page = ClockNode(role: "AXApplication", children: [
+            ClockNode(role: "AXRadioButton", labels: ["Timers"], selected: true, actions: ["AXPress"])
+        ])
+        model.clockTimers = ClockTimers(port: .init(allowed: { true }, target: { target },
+            open: { XCTFail("Unexpected launch") }, clock: { _ in page }, alerts: { .none },
+            press: { _, _ in XCTFail("Unexpected button"); return .refused },
+            set: { _, _ in XCTFail("Unexpected duration change"); return false }))
+        let control = HAgentControl(model, zoom: InterfaceZoom(), updater: AppUpdater())
+        func perform(_ op: String, _ args: [String: Any] = [:]) async throws -> HControlOutcome {
+            let request = try HControlRequest(JSONSerialization.data(withJSONObject: ["version": 1,
+                "id": UUID().uuidString, "expiresAt": Date().timeIntervalSince1970 + 20, "operation": op, "arguments": args]))
+            return try await control.handle(request)
+        }
+        let status = try await perform("timer.status")
+        XCTAssertEqual(status.state, .confirmed)
+        XCTAssertEqual((status.result as? [String: Any])?["timers"] as? [[String: String]], [])
+        let stop = try await perform("timer.stop")
+        XCTAssertEqual(stop.state, .unavailable)
+        for (op, args) in [("timer.start", ["seconds": 0] as [String: Any]), ("timer.start", ["seconds": 86_400]),
+                           ("timer.start", ["seconds": true]), ("timer.stop", ["name": " "])] {
+            do { _ = try await perform(op, args); XCTFail("Accepted invalid timer request") }
+            catch HControlFailure.invalid {}
+        }
+        let start = try XCTUnwrap(HomeCommand.containing(.startTimerPhrase))
+        model.setCommandEnabled(false, command: start)
+        defer { model.setCommandEnabled(true, command: start) }
+        let disabled = try await perform("timer.start", ["seconds": 30])
+        XCTAssertEqual(disabled.state, .unavailable)
+        await model.notificationReplies.shutdown()
+    }
+
     @MainActor func testNewVolumeAndDesktopOperationsRefuseInvalidInputBeforeEffects() async throws {
         try requireIsolatedHome()
         let model = GateModel(enableSpotifyControl: false)

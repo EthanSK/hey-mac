@@ -49,6 +49,7 @@ Sentence detection is a separate, local choice in each command’s gear. Back st
 | **Quit Safari**, **Quit app Safari** | Asks an open app to quit. If you have unsaved work, the app can still ask you about it. Hey Mac never forces an app to close, and it won’t quit Finder or itself. |
 | **Minimise Safari**, **Minimize Safari** | Minimises the app’s current window to the Dock. Requires Accessibility access. |
 | **Full screen Safari**, **Fullscreen Safari** | Puts the app’s current window in macOS full screen. To fill the desktop instead, say the app first: **Safari full screen**. Requires Accessibility access. |
+| **Start timer five**, **Set timer thirty seconds** / **Stop timer** | Starts or stops a timer in the Mac’s Clock app. A number on its own means minutes. Stop chooses a ringing timer first. See [Timer](#timer). Requires Accessibility access. |
 | **Show voice** | Opens the current Voice conversation in Codex, or the most recent saved Voice chat after a call. |
 | **Show chat kitchen audio** | Finds an approximate chat title and shows one clear match in the Codex editor. Searches pinned chats by default; turn off **Search pinned chats only** in its Home gear to include other local Codex chats. Similar or duplicate names need more of the title. Titles are data, so command words inside a title do not run other actions. This opens the chat without starting Voice. |
 | **Show live transcription** | Brings Hey Mac’s existing Home window forward and scrolls to Live transcription, without clearing it or changing Voice. Its gear edits the phrase, spellings, cue and repeat setting. |
@@ -271,6 +272,19 @@ In **More Settings**, choose how long to wait before resuming. The default is 50
 **View audio graph** shows ten seconds of microphone levels. The blue line shows what remains after filtering. The percentage estimates the drop in level over the last second. Shading marks detected speech. A pause mark appears when the browser confirms a microphone pause.
 
 Hey Mac doesn’t identify the speaker. Other nearby voices can count. Very short words can be missed. A changing echo or audio outside the comparison window can still cause unwanted pauses.
+
+### Timer
+
+In **Home → Commands → Timer**, start and stop timers in the Mac’s own Clock app. Timers you make in Clock work too. Hey Mac needs Accessibility access.
+
+- **Start timer five** or **Set timer five** starts a five-minute timer. A number on its own means minutes.
+- **Set timer thirty seconds**, **Set a timer for one hour thirty minutes** and **Start timer half an hour** use the units you say, up to 23 hours 59 minutes 59 seconds. Hey Mac waits until you finish the length, so “five” can still become “five hours”.
+- **Stop timer** or **Cancel timer** stops a ringing timer first. If none is ringing, it cancels the only running timer, or the only paused one.
+- **Stop named timer pasta** chooses one by its name in Clock. If several timers could match, Hey Mac lists them and stops nothing.
+
+In Apple Shortcuts, Hey Mac also provides **Start timer** (length in seconds) and **Stop timer** (optional name).
+
+Alarms are left alone. If an alert might not be a timer, Hey Mac asks you to stop it yourself. Clock can open behind your other windows to set or check a timer. If a result can’t be confirmed, Hey Mac says so and doesn’t press again.
 
 ### Philips Hue
 

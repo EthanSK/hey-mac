@@ -167,7 +167,7 @@ private func auditoryShape(_ samples: [Double]) -> [Float] {
         let lighting = FeedbackSounds.LightCommand.allCases
         let lightCues = Set(lighting.map(\.cue))
         check(lightCues.count == 10 && lighting.count == lightCues.count, "Every light action has its own sound")
-        let commandCues: Set<Cue> = lightCues.union([.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .quitApp, .minimiseApp, .fullScreenApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow])
+        let commandCues: Set<Cue> = lightCues.union([.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .quitApp, .minimiseApp, .fullScreenApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow, .startTimer, .stopTimer, .stopNamedTimer])
 
         // Each phrase slot owns a distinct sound, including the two ways to silence speakers.
         let slotCues = Set(PhraseSlot.allCases.map(\.cue))

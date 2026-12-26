@@ -993,7 +993,9 @@ struct StandaloneWake {
     // exactly 2 s still extends the amount). `audioTime` and `wordTimings` are both on the
     // command clock, which subtracts the same rollover credit; the physical occurrence clock
     // only proves that the word was measured. — Claude Opus 5.5
-    private func decodedWait(after end: Int) -> Double? {
+    // A spoken timer length closes on this same evidence. See SpokenValuePhrase.isClosed.
+    var decodedProgress: Double? { audioTime }
+    func decodedWait(after end: Int) -> Double? {
         let last = (end - 1)..<end
         guard end == context.count, end > 0, let audioTime, let wordTimings, wordTimings.map(\.word) == context,
               occurrenceClock.hasMeasuredWords(in: last),

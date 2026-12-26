@@ -32,6 +32,21 @@ import Foundation
             _ = try await StartChatIntent().perform()
             preconditionFailure("An uninitialized app must not report success")
         } catch HChatShortcutError.unavailable {}
-        print("App Shortcuts: eight real intent routes, result values and failure propagation passed; no live controls.")
+        var timers: [TimerShortcutRequest] = []
+        HChatShortcutActions.timerHandler = { request in timers.append(request); return "Timer confirmed" }
+        let start = StartClockTimerIntent()
+        start.seconds = 90
+        let stop = StopClockTimerIntent()
+        let started = try await start.perform().value
+        let stopped = try await stop.perform().value
+        stop.name = "Pasta"
+        let named = try await stop.perform().value
+        precondition([started, stopped, named].allSatisfy { $0 == "Timer confirmed" })
+        precondition(timers == [.start(seconds: 90), .stop(name: nil), .stop(name: "Pasta")])
+        HChatShortcutActions.timerHandler = { _ in throw Failure.expected }
+        do { _ = try await stop.perform(); preconditionFailure("Timer refusal must reach Shortcuts") }
+        catch Failure.expected {}
+        HChatShortcutActions.timerHandler = nil
+        print("App Shortcuts: ten real intent routes, timer parameters, result values and failure propagation passed; no live controls.")
     }
 }

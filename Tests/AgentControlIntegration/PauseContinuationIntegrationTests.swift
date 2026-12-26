@@ -1023,6 +1023,8 @@ import FluidAudio
                 // Set zoom alone is unfinished; its amount completes it. — Claude Opus 5.5
                 case .setZoomPhrase: text += " 150"
                 case .showChatPhrase: text += " project notes"
+                case .startTimerPhrase: text += " ten seconds"
+                case .stopNamedTimerPhrase: text += " pasta"
                 default: break
                 }
                 return (text, action)
