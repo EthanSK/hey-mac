@@ -110,6 +110,10 @@ import Foundation
             guard result.state == .confirmed else { return result }
             return await model.spotifyDucking.status(before: request.expires)
         }
+        // The shared switch only. Allowing an app stays with the user, in Settings.
+        add("spotify.otherApps.set", "action", ["enabled": .bool]) { [model] request in
+            await model.spotifyDucking.setApps(request.arguments["enabled"] as? Bool == true, before: request.expires)
+        }
         for verb in ["status","rooms","stop"] {
             add("lumaBeat." + verb, verb == "stop" ? "action" : "read") { [model] request in
                 await model.lumaBeat.send(verb, before: request.expires)

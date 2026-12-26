@@ -3,6 +3,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import ReplyPlayback
 @testable import HelloChat
 
 @MainActor final class VoiceSettingsFeedbackIntegrationTests: XCTestCase {
@@ -144,10 +145,14 @@ import XCTest
         var writes = [Bool]()
         var beforeWrite: (() -> Void)?
         var state = "ready"
+        var otherApps: Bool?
         lazy var bridge = LumaBeatBridge { [unowned self] data, _ in
             let request = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
             let op = try XCTUnwrap(request["op"] as? String)
-            if op == "set" {
+            if op == "set", let flag = request["appDucking"] as? Bool {
+                XCTAssertEqual(request.keys.sorted(), ["appDucking","op"])
+                otherApps = flag
+            } else if op == "set" {
                 XCTAssertEqual(request.keys.sorted(), ["op","spotifyDucking"])
                 let flag = try XCTUnwrap(request["spotifyDucking"] as? Bool)
                 beforeWrite?()
@@ -170,6 +175,13 @@ import XCTest
                 reply["spotifyDuckingDb"] = 9
                 reply["spotifyDuckingState"] = value ? state : "off"
                 reply["spotifyDuckingReductionDb"] = 2.5
+            }
+            if let otherApps {
+                reply["appDucking"] = otherApps
+                reply["appDuckingState"] = otherApps ? "dipping" : "off"
+                reply["appDuckingReductionDb"] = otherApps ? 5 : 0
+                reply["appDuckingApp"] = otherApps ? "Example" : NSNull()
+                reply["appDuckingApps"] = [["id":"1","name":"Example","lowerSpotify":"allowed"]]
             }
             return try JSONSerialization.data(withJSONObject: reply)
         }
@@ -200,6 +212,8 @@ import XCTest
         }))
         final class Renderer: ReplyPlaybackRendering {
             var deliver: (([String: Any]) -> Void)?
+            let board = PlaybackBoard()
+            func serve(_ demand: PlaybackDemand) { XCTFail("No other app asked for anything") }
             var amounts = [Int]()
             func ducking(_ config: [String: Any]) { amounts.append(config["spotifyDuckingDb"] as? Int ?? -1) }
             func routeChanged() { XCTFail("No physical route observation in this fixture") }
@@ -235,6 +249,84 @@ import XCTest
         XCTAssertEqual(off.state, .confirmed)
         XCTAssertFalse(m.spotifyDucking.enabled)
         XCTAssertEqual(m.spotifyDucking.amount, 9)
+    }
+
+    func testOtherAppsSwitchLeavesRepliesAndTheCallLimitAlone() async throws {
+        final class Renderer: ReplyPlaybackRendering {
+            var deliver: (([String: Any]) -> Void)?
+            let board = PlaybackBoard()
+            func serve(_ demand: PlaybackDemand) {}
+            func ducking(_ config: [String: Any]) { XCTFail("Other apps must not start reply lowering") }
+            func routeChanged() {}
+            func yieldPlayback(_ released: @escaping () -> Void) { released() }
+        }
+        let companion = Companion(), player = Player()
+        let m = try spotifyModel(player, companion)
+        m.fixtureLightSwitches(LumaBeatBridge(present: { false }, exchange: { _,_ in throw CancellationError() }))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"version":1,"apps":[{"rule":"a","name":"Example Chime","team":"","asked":["lowerSpotify"],"choices":{"lowerSpotify":true}},{"rule":"b","name":"Desk Meter With A Rather Long Name","team":"","asked":["lowerSpotify","soundLevels"],"choices":{}}]}"#.utf8)
+            .write(to: directory.appendingPathComponent("playback-apps.json"))
+        m.lowerSpotifyDuringChat = true
+        m.spotifyDucking.startBuiltin(StandaloneReplyPlayback(directory: directory, watchWorkspace: false,
+            makeEngine: { Renderer() }, companionRunning: { false }, incompatible: { false }))
+        defer { m.spotifyDucking.shutdown() }
+        let control = HAgentControl(m, zoom: InterfaceZoom(), updater: AppUpdater())
+        func request(_ op: String, _ args: [String: Any] = [:]) async throws -> HControlOutcome {
+            let input = try HControlRequest(JSONSerialization.data(withJSONObject: ["version": 1, "id": UUID().uuidString,
+                "expiresAt": Date().timeIntervalSince1970 + 5, "operation": op, "arguments": args]))
+            do { return try await control.handle(input) } catch let failure as HControlFailure { return failure.outcome }
+        }
+        func others(_ outcome: HControlOutcome) -> [String: Any] { (outcome.result as? [String: Any])?["otherApps"] as? [String: Any] ?? [:] }
+        let bad: [[String: Any]] = [[:], ["enabled": 1], ["enabled": true, "allow": "Example Chime"]]
+        for args in bad {
+            let refused = try await request("spotify.otherApps.set", args)
+            XCTAssertEqual(refused.state, .invalid, "Only the shared switch can be set, never an app’s permission")
+        }
+        let on = try await request("spotify.otherApps.set", ["enabled": true])
+        XCTAssertEqual(on.state, .confirmed)
+        XCTAssertEqual(others(on)["enabled"] as? Bool, true)
+        await settle { m.spotifyDucking.appRows.count == 2 }
+        let status = try await request("spotify.ducking.status")
+        XCTAssertEqual(others(status)["host"] as? String, "Hey Mac")
+        XCTAssertEqual((others(status)["apps"] as? [[String: String]])?.map { $0["lowerSpotify"] }, ["allowed", "waiting"])
+        XCTAssertFalse(m.spotifyDucking.enabled)
+        XCTAssertFalse(m.spotifyDucking.limitSuspended)
+        XCTAssertTrue(m.lowerSpotifyDuringChat, "The older call limit keeps working")
+        XCTAssertTrue(m.spotifyDucking.canEdit)
+        for (name, width, dark) in [("spotify-other-apps", CGFloat(500), true), ("spotify-other-apps-compact", 360, false)] {
+            try await host(Form { Section("Spotify") { OtherAppsSpotifySettings(ducking: m.spotifyDucking) } }.formStyle(.grouped),
+                           name: name, width: width, dark: dark)
+        }
+        let off = try await request("spotify.otherApps.set", ["enabled": false])
+        XCTAssertEqual(others(off)["enabled"] as? Bool, false)
+        XCTAssertTrue(player.writes.isEmpty)
+        m.lowerSpotifyDuringChat = false
+        await m.spotifyVolume.shutdown(preservingVolume: false)
+    }
+
+    func testOtherAppsSwitchFollowsLightsAction() async throws {
+        let c = Companion(), m = try spotifyModel(Player(), c)
+        let older = await m.spotifyDucking.setApps(true)
+        XCTAssertEqual(older.state, .unavailable)
+        XCTAssertFalse(m.spotifyDucking.canEditApps)
+        XCTAssertEqual(m.spotifyDucking.appsExplanation, "Update Lights Action to use this.")
+        c.otherApps = false
+        _ = await c.bridge.send("status")
+        XCTAssertTrue(m.spotifyDucking.canEditApps)
+        XCTAssertNotEqual(m.spotifyDucking.appsExplanation, "Update Lights Action to use this.")
+        let on = await m.spotifyDucking.setApps(true)
+        XCTAssertEqual(on.state, .confirmed)
+        XCTAssertTrue(m.spotifyDucking.appsEnabled)
+        XCTAssertTrue(c.writes.isEmpty, "The reply switch isn’t part of this request")
+        XCTAssertEqual(m.spotifyDucking.appsExplanation, "Example is lowering Spotify by 5 dB. Choose which apps in Lights Action.")
+        let summary = (on.result as? [String: Any])?["otherApps"] as? [String: Any]
+        XCTAssertEqual(summary?["host"] as? String, "Lights Action")
+        XCTAssertEqual(summary?["apps"] as? [[String: String]], [["id": "1", "name": "Example", "lowerSpotify": "allowed"]])
+        let mixed = await c.bridge.send("set", arguments: ["appDucking": true, "music": false])
+        XCTAssertEqual(mixed.state, .invalid)
+        await m.spotifyVolume.shutdown(preservingVolume: false)
     }
 
     func testSpotifyDuckingHandsOffOnlyAfterRestoringLimitAndProtectsManualVolume() async throws {

@@ -57,6 +57,9 @@ struct PlaybackPeer: Equatable {
               let fields = information as? [String: Any],
               let hash = fields[kSecCodeInfoUnique as String] as? Data else { return nil }
         let identifier = fields[kSecCodeInfoIdentifier as String] as? String ?? ""
+        // Xcode also ships locally signed tools that host arbitrary code.
+        // Never let one blanket approval cover every project it runs.
+        guard !identifier.lowercased().hasPrefix("com.apple.") else { return nil }
         let name = title(code) ?? identifier
         // A Team ID in the signature is only a claim until Apple's certificate matches it.
         if let team = fields[kSecCodeInfoTeamIdentifier as String] as? String,

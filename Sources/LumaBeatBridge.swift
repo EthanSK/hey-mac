@@ -27,6 +27,15 @@ struct LumaBeatReport: Codable, Equatable {
     var supportsDucking: Bool {
         spotifyDucking != nil && (spotifyDuckingProtocol == nil || spotifyDuckingProtocol == 1)
     }
+    // Missing means a Lights Action from before the shared service. — Claude Opus 5.6
+    struct OtherApp: Codable, Equatable {
+        let id, name: String
+        let lowerSpotify, soundLevels: String?
+    }
+    var appDucking: Bool?
+    var appDuckingState, appDuckingReason, appDuckingApp: String?
+    var appDuckingReductionDb, appDuckingDips: Int?
+    var appDuckingApps: [OtherApp]?
     var musicStatus: String?
     var commandPulseProtocol: Int?
     var commandPulseAvailable: Bool?
@@ -50,8 +59,9 @@ struct LumaBeatReport: Codable, Equatable {
 
     private var validDetails: Bool {
         let apps = musicApps ?? []
-        let labels = apps + [musicApp, musicAppName].compactMap { $0 }
-        return apps.count <= 128 &&
+        let others = appDuckingApps ?? []
+        let labels = apps + [musicApp, musicAppName, appDuckingApp].compactMap { $0 } + others.flatMap { [$0.id, $0.name] }
+        return apps.count <= 128 && others.count <= 32 &&
             (musicStatus.map { ["off","starting","waiting","playing","held","unavailable"].contains($0) } ?? true) &&
             labels.allSatisfy { !$0.isEmpty && $0.utf8.count <= 512 && $0.rangeOfCharacter(from: .controlCharacters) == nil } &&
             [musicLamps, voiceLamps].compactMap { $0 }.allSatisfy { $0 >= 0 } &&
@@ -76,6 +86,7 @@ struct LumaBeatReport: Codable, Equatable {
             throw LumaBeatBridge.Failure.unconfirmed
         }
         if let db = request["spotifyDuckingDb"] as? Int, report.spotifyDuckingDb != db { throw LumaBeatBridge.Failure.unconfirmed }
+        if let wanted = request["appDucking"] as? Bool, report.appDucking != wanted { throw LumaBeatBridge.Failure.unconfirmed }
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }
@@ -367,6 +378,8 @@ struct LumaBeatReport: Codable, Equatable {
         let epoch = generation, revision = manualRevision
         guard let host = instance else { return .init(.unavailable, message: detail) }
         var timedOut = false
+        // Audio settings work without lights, even while they are still changing.
+        let audioOnly = ["spotifyDucking", "spotifyDuckingDb", "appDucking"].contains { fields[$0] != nil }
         let budget = max(0, deadline - Date().timeIntervalSince1970)
         let write = await send(operation, arguments: fields, before: deadline - min(1.5, budget * 0.2),
                                onTimeout: { timedOut = true })
@@ -378,11 +391,10 @@ struct LumaBeatReport: Codable, Equatable {
             let read = await send("status", before: deadline)
             guard current() else { return unknown }
             guard write.state == .confirmed || timedOut else { return write }
-            guard read.state == .confirmed, let report = currentReport,
-                  fields["spotifyDucking"] != nil || fields["spotifyDuckingDb"] != nil || report.available else {
+            guard read.state == .confirmed, let report = currentReport, audioOnly || report.available else {
                 return timedOut ? write : .init(.unknown, message: read.message ?? detail)
             }
-            if fields["spotifyDucking"] != nil || fields["spotifyDuckingDb"] != nil || report.updating != true {
+            if audioOnly || report.updating != true {
                 return accepts(report) ? read : (timedOut ? write : unknown)
             }
             guard Date().timeIntervalSince1970 + 0.15 < deadline else { break }
@@ -461,7 +473,11 @@ struct LumaBeatReport: Codable, Equatable {
         guard !busy else { return .init(.conflict, message: "The Lights Action app is still responding.") }
         guard before > Date().timeIntervalSince1970 else { return .init(.invalid, message: "The request expired.") }
         if operation == "set" {
-            if arguments["spotifyDucking"] != nil || arguments["spotifyDuckingDb"] != nil {
+            if arguments["appDucking"] != nil {
+                guard arguments.count == 1, arguments["appDucking"] is Bool, currentReport?.appDucking != nil else {
+                    return .init(.invalid, message: "Check Spotify volume in Lights Action first.")
+                }
+            } else if arguments["spotifyDucking"] != nil || arguments["spotifyDuckingDb"] != nil {
                 guard Set(arguments.keys).isSubset(of: ["spotifyDucking","spotifyDuckingDb"]),
                       arguments["spotifyDucking"] == nil || arguments["spotifyDucking"] is Bool,
                       arguments["spotifyDuckingDb"] == nil || (arguments["spotifyDuckingDb"] as? Int).map((3...24).contains) == true,

@@ -6,6 +6,8 @@ import ReplyPlayback
 
 protocol ReplyPlaybackRendering: AnyObject {
     var deliver: (([String: Any]) -> Void)? { get set }
+    var board: PlaybackBoard { get }
+    func serve(_ demand: PlaybackDemand)
     func ducking(_ config: [String: Any])
     func routeChanged()
     func yieldPlayback(_ released: @escaping () -> Void)
@@ -22,6 +24,10 @@ extension ReplyPlaybackEngine: ReplyPlaybackRendering {}
     private(set) var state = "off"
     private(set) var reason = ""
     private(set) var reduction = 0.0
+    // Replies and other apps share one engine. Either can need it without the other.
+    private(set) var apps = PlaybackService.Report()
+    private var replies = false
+    private var service: PlaybackService?
     private var lease: PlaybackHost?
     private var engine: ReplyPlaybackRendering?
     private var generation = 0
@@ -97,8 +103,16 @@ extension ReplyPlaybackEngine: ReplyPlaybackRendering {}
         preparation?.cancel()
         preparation = nil
         prepared = false
+        replies = false
         guard let engine, let held = lease else { return }
         generation += 1
+        // Close the socket while the lease is still held. After that, its path belongs to the next host.
+        service?.stop()
+        service = nil
+        if apps != .init() {
+            apps = .init()
+            changed?()
+        }
         self.engine = nil
         lease = nil
         yielding = true
@@ -158,47 +172,27 @@ extension ReplyPlaybackEngine: ReplyPlaybackRendering {}
                 return
             }
             if !saved.enabled {
-                release()
+                preparation?.cancel()
+                preparation = nil
+                prepared = false
                 show("off")
+            }
+            guard saved.enabled || saved.apps else { release(); return }
+            var wanted = saved.enabled && prepare()
+            if engine == nil {
+                guard wanted || saved.apps, try open() else { return }
+                wanted = wanted && settings.enabled
+            }
+            service?.allow(settings.apps)
+            guard wanted != replies else {
+                if replies, let lastReport, ProcessInfo.processInfo.systemUptime - lastReport > 1.6 { show("unavailable", "checking") }
                 return
             }
-            guard engine == nil else {
-                if let lastReport, ProcessInfo.processInfo.systemUptime - lastReport > 1.6 { show("unavailable", "checking") }
-                return
+            replies = wanted
+            if replies {
+                lastReport = ProcessInfo.processInfo.systemUptime
+                show("waiting", "checking")
             }
-            if let preparePlayback, !prepared {
-                guard preparation == nil else { return }
-                show("waiting", "preparing")
-                preparation = Task { @MainActor [weak self] in
-                    let ready = await preparePlayback()
-                    guard let self, !Task.isCancelled else { return }
-                    self.preparation = nil
-                    guard ready else { self.show("unavailable", "limit"); return }
-                    self.prepared = true
-                    self.refresh()
-                }
-                return
-            }
-            let held = try PlaybackHost(directory: directory)
-            guard !companionRunning() else { show("companion"); return }
-            settings = try PlaybackHost.read(at: directory)
-            guard settings.enabled else { show("off"); return }
-            let engine = makeEngine()
-            self.engine = engine
-            lease = held
-            generation += 1
-            let revision = generation
-            engine.deliver = { [weak self] frame in
-                guard let report = frame["ducking"] as? [String: Any], let state = report["state"] as? String else { return }
-                Task { @MainActor in
-                    guard let self, self.generation == revision, self.engine != nil else { return }
-                    self.lastReport = ProcessInfo.processInfo.systemUptime
-                    self.show(state, report["reason"] as? String ?? "", (report["reductionDb"] as? NSNumber)?.doubleValue ?? 0)
-                }
-            }
-            if watchWorkspace { observeRoute(engine) }
-            lastReport = ProcessInfo.processInfo.systemUptime
-            show("waiting", "checking")
             apply()
         } catch PlaybackHost.Fault.busy {
             show("waiting", "handoff")
@@ -213,19 +207,73 @@ extension ReplyPlaybackEngine: ReplyPlaybackRendering {}
         } catch { release(); show("unavailable", "storage") }
     }
 
-    private func apply() {
-        engine?.ducking(["revision": generation, "spotifyDucking": settings.enabled, "spotifyDuckingDb": settings.amount])
+    // Only reply lowering waits for the older volume limit. Other apps never use that limit.
+    private func prepare() -> Bool {
+        guard let preparePlayback, !prepared else { return true }
+        guard preparation == nil else { return false }
+        show("waiting", "preparing")
+        preparation = Task { @MainActor [weak self] in
+            let ready = await preparePlayback()
+            guard let self, !Task.isCancelled else { return }
+            self.preparation = nil
+            guard ready else { self.show("unavailable", "limit"); return }
+            self.prepared = true
+            self.refresh()
+        }
+        return false
     }
 
-    func save(enabled: Bool?, amount: Int?) throws {
+    private func open() throws -> Bool {
+        let held = try PlaybackHost(directory: directory)
+        guard !companionRunning() else { show("companion"); return false }
+        settings = try PlaybackHost.read(at: directory)
+        guard settings.enabled || settings.apps else { show("off"); return false }
+        let engine = makeEngine()
+        self.engine = engine
+        lease = held
+        generation += 1
+        let revision = generation
+        engine.deliver = { [weak self] frame in
+            guard let report = frame["ducking"] as? [String: Any], let state = report["state"] as? String else { return }
+            Task { @MainActor in
+                guard let self, self.generation == revision, self.engine != nil, self.replies else { return }
+                self.lastReport = ProcessInfo.processInfo.systemUptime
+                self.show(state, report["reason"] as? String ?? "", (report["reductionDb"] as? NSNumber)?.doubleValue ?? 0)
+            }
+        }
+        let service = PlaybackService(holding: held, host: "Hey Mac", board: engine.board) { [weak engine] in engine?.serve($0) }
+        service.observe { [weak self] report in
+            Task { @MainActor in
+                guard let self, self.generation == revision, self.service != nil, self.apps != report else { return }
+                self.apps = report
+                self.changed?()
+            }
+        }
+        // Replies don't need the socket, so a failure here only affects other apps.
+        service.start()
+        self.service = service
+        if watchWorkspace { observeRoute(engine) }
+        return true
+    }
+
+    func choose(_ app: PlaybackApp, _ permission: PlaybackPermission, _ allowed: Bool) {
+        service?.choose(app.id, permission, allowed)
+    }
+    func forget(_ app: PlaybackApp) { service?.forget(app.id) }
+
+    private func apply() {
+        engine?.ducking(["revision": generation, "spotifyDucking": settings.enabled && replies, "spotifyDuckingDb": settings.amount])
+    }
+
+    func save(enabled: Bool? = nil, amount: Int? = nil, apps: Bool? = nil) throws {
         guard running, !yielding, !companionRunning(), !incompatible() else { throw PlaybackHost.Fault.busy }
         // Retain the lock only through this write if there is no active renderer.
         do {
             let held = try lease ?? PlaybackHost(directory: directory)
             guard !companionRunning() else { throw PlaybackHost.Fault.busy }
-            settings = try held.save(enabled: enabled, amount: amount)
+            settings = try held.save(enabled: enabled, amount: amount, apps: apps)
         }
-        if settings.enabled { apply() }
+        if replies && settings.enabled { apply() }
         changed?()
         refresh()
     }

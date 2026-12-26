@@ -31,7 +31,7 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Control Spotify volume, restore it when chat ends, check playback for Voice Clarity, and pause Spotify when resuming a video.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Use Mac audio to lower Spotify during Codex replies, pause video while speaking, and improve Voice clarity. Mac audio stays on this Mac and is never saved.</string>
+	<string>Use Mac audio to lower Spotify during replies or sounds, pause video while speaking and improve Voice clarity. Apps you allow can read sound levels. The audio stays on this Mac and is never saved.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>

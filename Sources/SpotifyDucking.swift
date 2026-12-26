@@ -7,6 +7,8 @@ import ReplyPlayback
     private weak var model: GateModel?
     @Published private(set) var changing = false
     @Published private(set) var problem: String?
+    @Published private(set) var changingApps = false
+    @Published private(set) var appsProblem: String?
     private var checkedOwner: pid_t?
     private var watch: Task<Void, Never>?
     private var active: VoiceCallObservation?
@@ -53,9 +55,12 @@ import ReplyPlayback
     var enabled: Bool { model?.lumaBeat.instance == nil ? builtin?.settings.enabled == true : model?.lumaBeat.currentReport?.spotifyDucking == true }
     var amount: Int { model?.lumaBeat.instance == nil ? builtin?.settings.amount ?? 12 : model?.lumaBeat.currentReport?.spotifyDuckingDb ?? 12 }
     var canEdit: Bool {
-        guard !changing else { return false }
+        guard !changing, !changingApps else { return false }
         if model?.lumaBeat.instance != nil { return model?.lumaBeat.currentReport?.supportsDucking == true }
-        return builtin != nil && builtin?.reason != "older" && builtin?.reason != "storage" && builtin?.reason != "handoff"
+        return builtinReady
+    }
+    private var builtinReady: Bool {
+        builtin != nil && builtin?.reason != "older" && builtin?.reason != "storage" && builtin?.reason != "handoff"
     }
 
     private var currentState: String {
@@ -101,7 +106,87 @@ import ReplyPlayback
         }
         let reduction = model?.lumaBeat.instance == nil ? builtin?.reduction : model?.lumaBeat.currentReport?.spotifyDuckingReductionDb
         return .init(.confirmed, ["enabled": enabled, "amountDb": amount, "state": currentState,
-                                  "reason": currentReason, "reductionDb": reduction ?? 0])
+                                  "reason": currentReason, "reductionDb": reduction ?? 0, "otherApps": appsSummary])
+    }
+
+    // MARK: Other apps
+
+    // "You set it up once, and then different apps integrate with it." One shared switch, whichever
+    // app is running the service. It never touches the reply dip or the call limit. — Claude Opus 5.6
+    private var companionReport: LumaBeatReport? { model?.lumaBeat.currentReport }
+    private var companion: Bool { model?.lumaBeat.instance != nil }
+    var appsEnabled: Bool { companion ? companionReport?.appDucking == true : builtin?.settings.apps == true }
+    var canEditApps: Bool {
+        guard !changing, !changingApps else { return false }
+        return companion ? companionReport?.appDucking != nil : builtinReady
+    }
+    /// Each app is allowed in the app running the service. Lights Action shows its own list.
+    var appRows: [PlaybackApp] { companion ? [] : builtin?.apps.apps ?? [] }
+    var appsExplanation: String {
+        if changingApps { return "Updating Spotify playback…" }
+        if let appsProblem { return appsProblem }
+        if companion {
+            guard let report = companionReport else { return "Checking Lights Action…" }
+            guard let on = report.appDucking else { return "Update Lights Action to use this." }
+            let text = PlaybackService.Report.explanation(
+                state: report.appDuckingState ?? (on ? "unavailable" : "off"), reason: report.appDuckingReason ?? "",
+                reductionDb: report.appDuckingReductionDb ?? 0, app: report.appDuckingApp ?? "An app", host: "Lights Action")
+            return on ? text + " Choose which apps in Lights Action." : text
+        }
+        guard builtinReady, let builtin else { return explanation }
+        guard builtin.settings.apps == builtin.apps.enabled else { return "Checking Spotify playback…" }
+        let report = builtin.apps
+        return PlaybackService.Report.explanation(state: report.state, reason: report.reason,
+                                                  reductionDb: report.reductionDb, app: report.app, host: "Hey Mac")
+    }
+    private var appsSummary: [String: Any] {
+        guard companion else {
+            let report = builtin?.apps ?? .init()
+            return ["enabled": appsEnabled, "state": report.state, "reason": report.reason, "reductionDb": report.reductionDb,
+                    "app": report.app, "dips": report.dips, "apps": report.apps.map(\.summary), "host": "Hey Mac"]
+        }
+        guard let report = companionReport, let on = report.appDucking else {
+            return ["enabled": false, "state": "unavailable", "reason": "older", "host": "Lights Action"]
+        }
+        let apps = (report.appDuckingApps ?? []).map { app in
+            ["id": app.id, "name": app.name, "lowerSpotify": app.lowerSpotify, "soundLevels": app.soundLevels].compactMapValues { $0 }
+        }
+        return ["enabled": on, "state": report.appDuckingState ?? "unavailable", "reason": report.appDuckingReason ?? "",
+                "reductionDb": report.appDuckingReductionDb ?? 0, "app": report.appDuckingApp ?? "",
+                "dips": report.appDuckingDips ?? 0, "apps": apps, "host": "Lights Action"]
+    }
+    func choose(_ app: PlaybackApp, _ permission: PlaybackPermission, _ allowed: Bool) { builtin?.choose(app, permission, allowed) }
+    func forget(_ app: PlaybackApp) { builtin?.forget(app) }
+
+    @discardableResult
+    func setApps(_ on: Bool, before deadline: Double = Date().timeIntervalSince1970 + 8) async -> HControlOutcome {
+        guard let model, !model.quitting, !changing, !changingApps else { return .init(.conflict, message: "Spotify settings are changing.") }
+        changingApps = true
+        appsProblem = nil
+        defer { changingApps = false }
+        func failed(_ outcome: HControlOutcome) -> HControlOutcome {
+            appsProblem = outcome.message ?? "Couldn’t change this setting."
+            return outcome
+        }
+        let bridge = model.lumaBeat
+        guard let pid = bridge.instance else {
+            guard let builtin, builtinReady else { return .init(.unavailable, message: "Spotify playback isn’t ready.") }
+            do { try builtin.save(apps: on) }
+            catch { return failed(.init(.unavailable, message: "Couldn’t save this setting. Try again.")) }
+            return await status(before: deadline)
+        }
+        let read = await bridge.statusForSpeech(before: deadline)
+        guard read.state == .confirmed, bridge.instance == pid else { return failed(read) }
+        guard let current = bridge.currentReport?.appDucking else {
+            // Availability comes from the latest host report. Don't pin an
+            // update warning after a newer Lights Action has taken over.
+            return .init(.unavailable, message: "Update Lights Action to use this.")
+        }
+        if current != on {
+            let result = await bridge.update(["appDucking": on], before: deadline)
+            guard result.state == .confirmed, bridge.instance == pid else { return failed(result) }
+        }
+        return await status(before: deadline)
     }
 
     func bind() {
@@ -192,7 +277,7 @@ import ReplyPlayback
 
     @discardableResult
     func set(_ requested: Bool?, amount requestedAmount: Int? = nil, before deadline: Double = Date().timeIntervalSince1970 + 8) async -> HControlOutcome {
-        guard let model, !model.quitting, !changing else { return .init(.conflict, message: "Spotify settings are changing.") }
+        guard let model, !model.quitting, !changing, !changingApps else { return .init(.conflict, message: "Spotify settings are changing.") }
         let bridge = model.lumaBeat
         guard requested != nil || requestedAmount != nil,
               requestedAmount.map(ReplyPlaybackChoice.amounts.contains) != false else {

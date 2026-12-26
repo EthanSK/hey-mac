@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 python3 -B .agents/skills/hello-chat/scripts/test-install-staging.py
+zsh scripts/test-playback-service.sh
 # Parse the real controls with the parser from the same installed Swift toolchain.
 host="$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/host"
 xcrun swift -I "$host" -L "$host" -Xlinker -rpath -Xlinker "$host" Tests/ControlHelpAudit.swift

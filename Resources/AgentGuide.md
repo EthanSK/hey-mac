@@ -116,6 +116,12 @@ Read `spotify.ducking.status` first. With the user's permission, call `spotify.d
 
 If Lights Action is also open, the two apps share the same choice and it owns the audio output. A closed older Lights Action build may need updating for a safe handoff. A fresh Hey Mac installation works on its own. Enabling this setting retires the whole-call Spotify limit and preserves its saved maximum. Never use that limit to replace reply-only lowering.
 
+### Lower Spotify for sounds from other apps
+
+**Settings → Spotify → Let other apps lower Spotify** is separate from lowering Spotify for replies. Use `spotify.ducking.status` and inspect `otherApps` for the active host, permission requests, state and applied dips. Only change the shared switch when asked, with `spotify.otherApps.set` and the required Boolean `enabled`. Read back the new value. An older Lights Action may need updating first.
+
+Each app asks the current audio host for access. The user manages individual permissions there. The host checks the app signature. With the switch on, apps from the same developer can ask for a brief dip unless the user turns them off. Reading sound levels always requires separate approval. The client receives only low, mid and high levels. A send gong needs no level access. Preserve existing choices and never change the Spotify volume slider to simulate a dip.
+
 ## Settings edits
 
 For sentence timing, read the saved choice in commandTimingModes and the resolved rule in commandTimingEffectiveModes. Use settings.commandTiming with inherited, timed (after only), both (before and after) or literal (off). With timing on, Go back, Zoom in, app opening and switching, and window sizing inherit both. Within Unsilence Voice, Speak and Speak again inherit both while the other phrases keep their usual timing. Video does not remove those two gaps. Send Agent Flow keeps its own destination check.
