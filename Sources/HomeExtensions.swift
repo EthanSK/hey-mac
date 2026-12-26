@@ -154,8 +154,25 @@ struct ExtensionLabel: View {
                 .background(.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).fontWeight(.bold).foregroundStyle(HChatInk.accent(scheme, contrast))
-                    .fixedSize(horizontal: false, vertical: true)
+                // At the largest zoom the info and restore buttons can leave
+                // "Notification" one letter short. Keep each word intact.
+                let words = title.split(separator: " ")
+                Group {
+                    if words.count == 2 {
+                        ViewThatFits(in: .horizontal) {
+                            Text(title).fixedSize()
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(String(words[0]))
+                                Text(String(words[1]))
+                            }
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                            .accessibilityElement(children: .ignore).accessibilityLabel(title)
+                        }
+                    } else {
+                        Text(title).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .fontWeight(.bold).foregroundStyle(HChatInk.accent(scheme, contrast))
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -490,7 +507,7 @@ private struct LightingCommands: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("Light commands").fontWeight(.semibold)
-                    CommandInfoButton(title: "Light commands", detail: "Light commands share this flash colour. Choose the colour for any other command beside its name.")
+                    CommandInfoButton(title: "Light commands", detail: commandHelp)
                     Spacer()
                     CommandColourBadge(.micLight, title: "Light commands")
                     CommandSettingsButton(title: "Light commands") { showSounds = true }
@@ -510,6 +527,16 @@ private struct LightingCommands: View {
     private var examples: String {
         var seen = Set<MicLightAction.Target>()
         return actions.filter { seen.insert($0.target).inserted || MicLightAction.codexAliases.contains($0) }.map(\.words).joined(separator: " · ")
+    }
+
+    private var commandHelp: String {
+        let global = actions.filter {
+            ($0.target == .pause || $0.target == .resume) && $0.words.contains(LightsActionApp.name)
+        }
+        let colour = "Light commands share this flash colour. Choose the colour for any other command beside its name."
+        guard !global.isEmpty else { return colour }
+        let phrases = global.map { "“\($0.words)”" }.joined(separator: ", ")
+        return "Pausing keeps your source choices. Resuming brings them back.\n\n\(phrases)\n\n\(colour)"
     }
 }
 
