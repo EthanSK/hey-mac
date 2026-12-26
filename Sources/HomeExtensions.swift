@@ -209,12 +209,8 @@ extension CommandSection {
         rows[notifications.id] = NotificationReplyControl.allCases.map {
             BuiltInCommand(id: $0.spellingKey, title: $0.title)
         }
-        var seen = Set<String>()
-        let lights = MicLightAction.switches + MicLightAction.commands([], reserved: [], shared: true)
-        rows[lighting.id] = lights.compactMap { action in
-            let id = action.builtInID
-            guard seen.insert(id).inserted else { return nil }
-            return BuiltInCommand(id: id, title: action.target == .all ? "Set Lights Action room" : action.words)
+        rows[lighting.id] = MicLightAction.settingsCommands.map {
+            BuiltInCommand(id: $0.id, title: $0.title)
         }
         return rows
     }()
@@ -476,6 +472,7 @@ struct MacCommands: View {
 }
 
 private struct LightingCommands: View {
+    @State private var showSounds = false
     let model: GateModel
     let actions: [MicLightAction]
     var body: some View {
@@ -493,6 +490,11 @@ private struct LightingCommands: View {
                     Text("Light commands").fontWeight(.semibold)
                     Spacer()
                     CommandColourBadge(.micLight, title: "Light commands")
+                    CommandSettingsButton(title: "Light commands") { showSounds = true }
+                        .accessibilityIdentifier("lightCommandSounds")
+                }
+                .settingsSheet(isPresented: $showSounds) {
+                    LightCommandSounds(model: model)
                 }
                 if !actions.isEmpty {
                     Text(examples).font(.caption).foregroundStyle(.secondary)
@@ -507,6 +509,26 @@ private struct LightingCommands: View {
     private var examples: String {
         var seen = Set<MicLightAction.Target>()
         return actions.filter { seen.insert($0.target).inserted || MicLightAction.codexAliases.contains($0) }.map(\.words).joined(separator: " · ")
+    }
+}
+
+struct LightCommandSounds: View {
+    let model: GateModel
+
+    var body: some View {
+        AppOptionsDialog(title: "Light commands", symbol: "speaker.wave.2") {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                ForEach(MicLightAction.settingsCommands, id: \.command) { row in
+                    GridRow {
+                        Text(row.title).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                        CommandSoundPicker(control: row.command.cue.rawValue, title: row.title,
+                                           defaultCue: row.command.cue, preview: model.previewSound)
+                            .labelsHidden().frame(minWidth: 162)
+                    }
+                }
+            }
+        }
     }
 }
 

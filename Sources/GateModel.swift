@@ -7737,7 +7737,7 @@ private extension SpokenCommandJournal.Phase {
                     guard let original, micLight.owner(for: choice.target) == original, lightActions.contains(choice),
                           let step = reserveSpeech(MicLightAction.key, range: occurrence.words,
                             measuredFinalizationWait: occurrence.finalizationWait, repeatCounts: false,
-                            startsAtOwner: true, repeatAction: { [weak self] in self?.finishCommand($0, .superseded) })
+                            cue: .lighting(choice.command), startsAtOwner: true, repeatAction: { [weak self] in self?.finishCommand($0, .superseded) })
                     else { return }
                     guard micLight.canUse(choice.target) else {
                         finishCommand(step, .failedBeforeDispatch, detail: "The selected light isn’t available.", hasDispatched: false)

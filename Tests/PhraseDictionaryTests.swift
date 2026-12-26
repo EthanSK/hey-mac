@@ -123,6 +123,25 @@ import Foundation
                 }
             }
         }
+        let pause = PhraseSlot.pauseMusicPhrase
+        func pausePattern(_ saved: [String: [String]] = [:], reserved: [String] = [], enabled: Bool = true) -> PhrasePattern {
+            let forms = PhraseDictionaries(savedByTrigger: saved, active: active, literalPhrases: reserved)
+            return PhrasePattern(slot: pause, text: pause.defaultText, similar: enabled, dictionaries: forms)
+        }
+        for text in ["Pause the music", "Paws music", "Paws the music", "Pose music", "Paul's music", "Paul’s music", "Pauls music"] {
+            check(pausePattern().kind(for: text) == .dictionary, "Pause music accepts \(text)")
+        }
+        for text in ["Paul", "Paul's", "Paul's video", "Paul's musical", "Paul's music collection"] {
+            check(pausePattern().kind(for: text) == nil, "No new standalone music phrase for \(text)")
+        }
+        for override in [[], ["Paws music"], ["Hold the player"]] {
+            let edited = pausePattern([pause.rawValue: override])
+            check(edited.kind(for: "Paul's music") == nil && edited.kind(for: "Pause music") == .exact,
+                  "Respect a deleted or replaced Pause music dictionary")
+            if let first = override.first { check(edited.kind(for: first) == .dictionary, "Keep the override") }
+        }
+        check(pausePattern(enabled: false).kind(for: "Paul's music") == nil, "Spelling switch applies")
+        check(pausePattern(reserved: ["Paul’s music"]).kind(for: "Paul's music") == nil, "A literal custom command wins")
         let right = PhraseSlot.rightHalfPhrase
         func rightPattern(_ saved: [String: [String]], reserved: [String] = []) -> PhrasePattern {
             let forms = PhraseDictionaries(savedByTrigger: saved, active: active, literalPhrases: reserved)

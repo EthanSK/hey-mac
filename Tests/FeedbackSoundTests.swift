@@ -1,6 +1,7 @@
 // Every phrase has its own sound: the typed mapping, the shipped assets and their character.
 // Reads Resources/Sounds from the repository root. Never plays a sound.
 import AppKit
+import Accelerate
 import CryptoKit
 
 private struct Wave { let format: Int; let channels: Int; let rate: Int; let bits: Int; let samples: [Double] }
@@ -50,6 +51,47 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
     }
     let peak = envelope.max() ?? 0
     return envelope.map { $0 / (peak > 0 ? peak : 1) } + crossings
+}
+
+// Forward and Output volume originally passed the envelope check despite using
+// the same notes, instrument and rhythm (5 ms apart). Compare the audio as well:
+// one-sixth octave bands over time, normalised so a gain edit can't disguise a copy.
+// This is a regression screen for near-duplicates, not a human listening score.
+private func auditoryShape(_ samples: [Double]) -> [Float] {
+    let exponent: vDSP_Length = 11, length = 1 << Int(exponent)
+    let plan = vDSP_create_fftsetup(exponent, FFTRadix(kFFTRadix2))!
+    defer { vDSP_destroy_fftsetup(plan) }
+    var taper = [Float](repeating: 0, count: 1764) // 40 ms, centred every 10 ms
+    vDSP_hann_window(&taper, vDSP_Length(taper.count), Int32(vDSP_HANN_DENORM))
+    let pcm = [Float](repeating: 0, count: 882) + samples.map(Float.init) + [Float](repeating: 0, count: 22050)
+    var result = [Float]()
+    var real = [Float](repeating: 0, count: length)
+    var imaginary = real, power = real
+    for start in stride(from: 0, through: 44 * 441, by: 441) {
+        vDSP_vclr(&real, 1, vDSP_Length(length))
+        vDSP_vclr(&imaginary, 1, vDSP_Length(length))
+        pcm.withUnsafeBufferPointer { signal in
+            vDSP_vmul(signal.baseAddress! + start, 1, taper, 1, &real, 1, vDSP_Length(taper.count))
+        }
+        real.withUnsafeMutableBufferPointer { re in
+            imaginary.withUnsafeMutableBufferPointer { im in
+                var z = DSPSplitComplex(realp: re.baseAddress!, imagp: im.baseAddress!)
+                vDSP_fft_zip(plan, &z, 1, exponent, FFTDirection(FFT_FORWARD))
+                vDSP_zvmags(&z, 1, &power, 1, vDSP_Length(length / 2))
+            }
+        }
+        var bands = [Float](repeating: 0, count: 41)
+        for bin in 1..<(length / 2) {
+            let band = 6 * log2(Float(bin) * 44100 / Float(length) / 100)
+            let lower = Int(floor(band)), weight = band - Float(lower)
+            if bands.indices.contains(lower) { bands[lower] += power[bin] * (1 - weight) }
+            if bands.indices.contains(lower + 1) { bands[lower + 1] += power[bin] * weight }
+        }
+        result.append(contentsOf: bands.map(sqrt))
+    }
+    let norm = sqrt(vDSP.dot(result, result))
+    precondition(norm > 0)
+    return result.map { $0 / norm }
 }
 
 @main enum FeedbackSoundTests {
@@ -122,7 +164,10 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
         await finished.value
         check(result.returnedBeforeRelease, "A blocked native cue does not block the command caller")
         typealias Cue = FeedbackSounds.Cue
-        let commandCues: Set<Cue> = [.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .quitApp, .minimiseApp, .fullScreenApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow]
+        let lighting = FeedbackSounds.LightCommand.allCases
+        let lightCues = Set(lighting.map(\.cue))
+        check(lightCues.count == 10 && lighting.count == lightCues.count, "Every light action has its own sound")
+        let commandCues: Set<Cue> = lightCues.union([.silent, .videoPaused, .videoPlayed, .rewind, .rewindFive, .rewindTen, .musicPause, .musicPlay, .spotifyVolume, .outputVolume, .youtubeVolume, .lightBrightness, .lightColour, .nextTrack, .back, .forward, .switchApp, .openApp, .quitApp, .minimiseApp, .fullScreenApp, .snapLeft, .snapRight, .snapTop, .snapBottom, .snapFull, .switchInput, .zoomIn, .zoomOut, .setZoom, .showVoice, .showChat, .showTranscription, .codexWidthHalf, .codexWide, .setSpeed, .customScript, .speakerOutput, .chatMuted, .chatUnmuted, .agentFlow, .stopAgentFlow, .sendAgentFlow])
 
         // Each phrase slot owns a distinct sound, including the two ways to silence speakers.
         let slotCues = Set(PhraseSlot.allCases.map(\.cue))
@@ -143,7 +188,8 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
             check(FeedbackSounds.selected("off", default: command.cue) == nil, "Explicit off stays silent")
             check(FeedbackSounds.selected("Wake", default: command.cue) == .wake, "Explicit override survives the new default")
         }
-        check(slotCues.union(dedicatedCues).union([.microphoneDetected, .customScript]) == Set(Cue.allCases) && !slotCues.contains(.microphoneDetected),
+        check(lightCues.isDisjoint(with: dedicatedCues.union(slotCues)), "Lighting never borrows another command's sound")
+        check(slotCues.union(dedicatedCues).union(lightCues).union([.microphoneDetected, .customScript]) == Set(Cue.allCases) && !slotCues.contains(.microphoneDetected),
               "Slots, dedicated commands, lifecycle and explicit legacy custom cues account for every bundled cue")
         check(slotCues.count == PhraseSlot.allCases.count, "Every phrase slot has a distinct sound")
         check(PhraseSlot.wakePhrase.cue == .wake && PhraseSlot.sleepPhrase.cue == .ended, "Wake and End keep their chimes")
@@ -229,6 +275,18 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
             waves[cue] = wave; contents.append(data)
         }
         check(Set(contents).count == contents.count, "Every cue file is different")
+        var audio = waves.map { ($0.key.rawValue, auditoryShape($0.value.samples)) }
+        for seed: UInt32 in 1...16 {
+            let data = CustomCommandSound.wave(recipe: seed, level: 0.1)
+            audio.append(("Custom \(seed)", auditoryShape(readWave(data)!.samples)))
+        }
+        for (i, a) in audio.enumerated() {
+            for b in audio.prefix(i) {
+                let similarity = vDSP.dot(a.1, b.1)
+                check(similarity < 0.94, "\(a.0) and \(b.0) share too much of their pitch and rhythm (\(similarity))")
+            }
+        }
+
         let original: [Cue: String] = [
             .wake: "0215ae91cead1f983f293bd7dc7852553fc481c12a831e411fea5349443a770a",
             .ended: "a98d42b3e1636710909997b7776db950677fd7ab37663e3c0e1d17a778c6346c",
@@ -351,7 +409,20 @@ private func fingerprint(_ samples: [Double], rate: Int) -> [Double] {
         started = []
         startSounds.play(start: .slot(.pauseVideoPhrase)); startSounds.play(start: .dedicated(.speakerOutput))
         check(started == [Cue.wake.rawValue], "Explicit off stays silent and an explicit override is kept")
+        for light in lighting {
+            let start = CommandStartCue.lighting(light)
+            let key = FeedbackSounds.preferenceKey(light.cue.rawValue)
+            started = []
+            startSounds.play(start: start)
+            startDefaults.set("off", forKey: key)
+            startSounds.play(start: start)
+            startDefaults.set(Cue.zoomIn.rawValue, forKey: key)
+            startSounds.play(start: start)
+            check(start.control == light.cue.rawValue && started == [light.cue.rawValue, Cue.zoomIn.rawValue],
+                  "Light actions use the same sound keys for default, off and override")
+        }
         startDefaults.set(false, forKey: "soundEffects"); started = []
+        for light in lighting { startSounds.play(start: .lighting(light)) }
         startSounds.play(start: .slot(.playVideoPhrase))
         check(started.isEmpty, "The master switch keeps every start silent")
 

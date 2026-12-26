@@ -99,17 +99,26 @@ struct MicLightAction: Equatable {
     }
     static let key = "micLight"
     // All aliases and discovered room names share their semantic command.
-    var builtInID: String {
-        let suffix: String
+    var command: FeedbackSounds.LightCommand {
         switch target {
-        case .resume: suffix = "resume"
-        case .pause: suffix = "pause"
-        case .off: suffix = words.lowercased().hasPrefix("stop ") ? "pause" : "off"
-        case .all, .room: suffix = "room"
-        case .source(let source, let on): suffix = source.rawValue + (on ? ".on" : ".off")
+        case .resume: .resume
+        case .pause: .pause
+        case .off: words.lowercased().hasPrefix("stop ") ? .pause : .off
+        case .all, .room: .room
+        case .source(.mic, let on): on ? .micOn : .micOff
+        case .source(.music, let on): on ? .musicOn : .musicOff
+        case .source(.replies, let on): on ? .repliesOn : .repliesOff
         }
-        return Self.key + "." + suffix
     }
+    var builtInID: String { Self.key + "." + command.rawValue }
+    // Reuse the same labels and order for removal, the gear and sound menus.
+    static let settingsCommands: [(command: FeedbackSounds.LightCommand, title: String, id: String)] = {
+        var seen = Set<FeedbackSounds.LightCommand>()
+        return (switches + commands([], reserved: [], shared: true)).compactMap { action in
+            guard seen.insert(action.command).inserted else { return nil }
+            return (action.command, action.target == .all ? "Set Lights Action room" : action.words, action.builtInID)
+        }
+    }()
     // Keep partials such as “Start Lights Action Codex” open for “voice”.
     // Derive this from the command names, so a room called Codex is still complete.
     private static let sourcePrefixes: Set<String> = {

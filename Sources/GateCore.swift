@@ -390,7 +390,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
             // Ethan's requested “pose music” spelling joins this spelling owner only; an explicit
             // saved dictionary, custom primary or disabled row keeps precedence. Fixtures PM-01/PM-N*
             // in Tests/Fixtures/CommandRegressions.json. — Claude Opus 5.5
-            .pauseMusicPhrase: ["Pause music": ["Pause the music", "Paws music", "Paws the music", "Pose music"]],
+            // Ethan heard “Pause music” transcribed as “Paul's music”. Only the complete
+            // phrase owns this spelling, including the normal curly apostrophe form.
+            .pauseMusicPhrase: ["Pause music": ["Pause the music", "Paws music", "Paws the music", "Pose music", "Paul's music"]],
             .playMusicPhrase: ["Play music": ["Play the music", "Resume music", "Resume the music"]],
             // Ethan's requested “Spot a five volume” and “Spot of five volume” join this stock
             // spelling owner only, like the other added forms: a saved dictionary, deleted row,

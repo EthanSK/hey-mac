@@ -427,10 +427,14 @@ import XCTest
         let model = try model(Effects(), timing: true)
         var runs: [String] = []
         XCTAssertTrue(model.recordCommandFixtureDispatch { action, _, _ in runs.append(action) })
-        _ = try XCTUnwrap(model.armCommandFixtureIsolation())
+        let feedback = try XCTUnwrap(model.armCommandFixtureIsolation())
         model.soundEffects = false
         model.commandFixtureRunningModel(.nemotron560)
         let bridge = LumaBeatBridge { _,_ in XCTFail("No live light operation"); throw LumaBeatBridge.Failure.unavailable }
+        let settings = MicLightAction.settingsCommands
+        XCTAssertEqual(Set(settings.map(\.command)), Set(FeedbackSounds.LightCommand.allCases))
+        XCTAssertEqual(settings.count, Set(settings.map(\.title)).count)
+        XCTAssertEqual(settings.map(\.id), CommandSection.lighting.builtIns.map(\.id))
         let before = model.commandInventory(settingsRevision: "fixture")
         XCTAssertFalse(before.rows.contains { $0.id == MicLightAction.key })
         model.fixtureLightSwitches(bridge)
@@ -470,6 +474,7 @@ import XCTest
             "stop codex", "start codex mic", "stop codex light tomorrow", "codex light",
             "start mic light tomorrow", "stop mic light codex tomorrow",
             "start lights action ai", "stop lights action mic later", "start light cue ai voice tomorrow"] {
+            let cueCount = feedback.startCues.count
             runs.removeAll()
             let clock: [SpeechOccurrenceTimings.Span] = speech.lowercased().components(separatedBy: " ").enumerated().map { i, word in
                 let start = 1 + Double(i) * 0.15
@@ -483,7 +488,18 @@ import XCTest
                     nativeCustomGrouping: true, audioTime: end))
             }
             await model.commandFixtureEndingTask?.value
-            XCTAssertEqual(runs, MicLightAction.switches.contains(where: { $0.words == speech }) ? [MicLightAction.key] : [], speech)
+            let match = MicLightAction.switches.first { $0.words == speech }
+            XCTAssertEqual(runs, match == nil ? [] : [MicLightAction.key], speech)
+            let expected: [String?]
+            switch match?.target {
+            case .pause: expected = ["LightsPause"]
+            case .resume: expected = ["LightsResume"]
+            case .source(.music, let on): expected = [on ? "LightsMusicOn" : "LightsMusicOff"]
+            case .source(.mic, let on): expected = [on ? "LightsMicOn" : "LightsMicOff"]
+            case .source(.replies, let on): expected = [on ? "LightsRepliesOn" : "LightsRepliesOff"]
+            default: expected = []
+            }
+            XCTAssertEqual(feedback.startCues.dropFirst(cueCount).map(\.cue), expected, speech)
         }
         _ = await model.commandFixtureTeardown()
     }
@@ -842,7 +858,7 @@ import XCTest
         let subscription = model.artwork.flashes.sink { _ in pulses += 1 }
         defer { subscription.cancel() }
         XCTAssertTrue(model.recordCommandFixtureDispatch { action, _, _ in runs.append(action) })
-        _ = try XCTUnwrap(model.armCommandFixtureIsolation())
+        let feedback = try XCTUnwrap(model.armCommandFixtureIsolation())
         model.soundEffects = false
         model.commandFixtureRunningModel(.nemotron560)
         model.fixtureMicLight(["Bathroom", "Living room"].map {
@@ -859,8 +875,9 @@ import XCTest
             cursor = page["nextCursor"] as? String
         } while cursor != nil
         for (speech, expected) in [("set mic light bathroom", 1), ("set mic light living room", 1),
-            ("set mic light all rooms", 1), ("stop mic light", 1), ("set mic light", 0),
+            ("set mic light all rooms", 1), ("stop mic light", 1), ("turn off mic light", 1), ("set mic light", 0),
             ("set mic light unknown", 0), ("set mic light bathroom please", 0)] {
+            let cueCount = feedback.startCues.count
             runs.removeAll()
             pulses = 0
             let clock: [SpeechOccurrenceTimings.Span] = speech.components(separatedBy: " ").enumerated().map { i, word in
@@ -875,6 +892,8 @@ import XCTest
             }
             await model.commandFixtureEndingTask?.value
             XCTAssertEqual(runs, Array(repeating: MicLightAction.key, count: expected), speech)
+            let cue = speech == "stop mic light" ? "LightsPause" : (speech == "turn off mic light" ? "LightsOff" : "LightsRoom")
+            XCTAssertEqual(feedback.startCues.dropFirst(cueCount).map(\.cue), Array(repeating: cue, count: expected), speech)
             // Wait for the UI event linked to each actual start, never a fixed sleep.
             await model.lastArtworkTask?.value
             XCTAssertEqual(pulses, expected, speech)
@@ -2762,6 +2781,37 @@ import XCTest
         XCTAssertTrue(model.lastCommandMessage?.contains("came too late") == true)
         XCTAssertFalse(engine.hasPendingWork)
         await model.notificationReplies.shutdown()
+    }
+
+    func testPaulsMusicSpellingFollowsTheTimedPauseCommand() async throws {
+        let effects = Effects(), model = try model(effects, timing: true)
+        var runs = [String]()
+        XCTAssertTrue(model.recordCommandFixtureDispatch { action, _, _ in runs.append(action) })
+        let feedback = try XCTUnwrap(model.armCommandFixtureIsolation())
+        model.commandFixtureRunningModel(.nemotron560)
+        model.similarPhrases = true
+        for (speech, matches) in [("Paul's music", true), ("Paul’s music", true), ("Pauls music", true),
+                                  ("Paul's music collection", false), ("Paul's musical", false), ("Paul's", false)] {
+            runs.removeAll()
+            let count = feedback.startCues.count
+            let now = Diagnostics.now
+            let spans: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
+                (word, 1 + Double(i) * 0.14, 1.12 + Double(i) * 0.14)
+            }
+            let end = try XCTUnwrap(spans.last).end
+            XCTAssertTrue(model.commandFixtureFrame(speech, reset: true, timings: spans,
+                capturedAt: now, inputAudioTime: end, liveDeadline: now + 3, audioTime: end))
+            XCTAssertTrue(runs.isEmpty, "Respect the sentence gap")
+            for _ in 0..<2 {
+                XCTAssertTrue(model.commandFixtureFrame(speech, timings: spans, finalized: true,
+                    capturedAt: now, inputAudioTime: end + 0.5, liveDeadline: now + 3, audioTime: end + 0.5))
+            }
+            await model.commandFixtureEndingTask?.value
+            XCTAssertEqual(runs, matches ? ["pauseMusicPhrase"] : [], speech)
+            XCTAssertEqual(feedback.startCues.dropFirst(count).map(\.cue), matches ? ["MusicPause"] : [], speech)
+        }
+        XCTAssertEqual(effects.mediaPairs, 0)
+        _ = await model.commandFixtureTeardown()
     }
 
     func testMusicDirectionPausedThenPlayingSendsOnce() async throws {

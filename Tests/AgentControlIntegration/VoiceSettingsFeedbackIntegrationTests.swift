@@ -342,6 +342,29 @@ import XCTest
         await m.spotifyVolume.shutdown(preservingVolume:false)
     }
 
+    func testLightCommandSoundsFitSmallSettingsWithoutPlayback() async throws {
+        let player = Player()
+        let model = try model(player)
+        for dark in [false, true] {
+            let palette = Color.clear.settingsSheet(isPresented: .constant(true)) {
+                LightCommandSounds(model: model)
+            }.modifier(SettingsPalette())
+            try await host(palette, name: dark ? "lights-dark" : "lights-light",
+                           width: dark ? 540 : 380, height: 570, dark: dark) { view in
+                try await Task.sleep(for: .milliseconds(180))
+                view.layoutSubtreeIfNeeded()
+                XCTAssertFalse(view.window?.isVisible ?? true)
+                func scrollViews(_ v: NSView) -> [NSScrollView] {
+                    (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrollViews)
+                }
+                let scroll = try XCTUnwrap(scrollViews(view).first)
+                XCTAssertLessThanOrEqual(scroll.documentView?.frame.width ?? .infinity, scroll.contentSize.width + 1)
+            }
+        }
+        XCTAssertTrue(player.writes.isEmpty)
+        await model.spotifyVolume.shutdown(preservingVolume: false)
+    }
+
     func testSpotifyDuckingSettingsShowCompanionState() async throws {
         let player = Player(), c = Companion()
         let m = try spotifyModel(player,c)

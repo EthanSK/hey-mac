@@ -181,6 +181,10 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
 
 @MainActor final class FeedbackSounds: NSObject, AVAudioPlayerDelegate {
     enum Cue: String, CaseIterable {
+        case lightsPause = "LightsPause", lightsResume = "LightsResume", lightsRoom = "LightsRoom", lightsOff = "LightsOff"
+        case lightsMicOn = "LightsMicOn", lightsMicOff = "LightsMicOff"
+        case lightsMusicOn = "LightsMusicOn", lightsMusicOff = "LightsMusicOff"
+        case lightsRepliesOn = "LightsRepliesOn", lightsRepliesOff = "LightsRepliesOff"
         case wake = "Wake", ended = "Ended"
         case microphoneDetected = "MicrophoneDetected", microphoneMuted = "MicrophoneMuted", microphoneUnmuted = "MicrophoneUnmuted"
         case speakersMuted = "SpeakersMuted", speakersUnmuted = "SpeakersUnmuted"
@@ -212,6 +216,29 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
         // Zoom in/out sweeps. Asset from scripts/make-feedback-sounds.py. — Claude Opus 5.5
         case setZoom = "SetZoom"
         case quitApp = "QuitApp", minimiseApp = "MinimiseApp", fullScreenApp = "FullScreenApp"
+    }
+    // Ethan's “own sound effects” follow the existing removable command, not the
+    // common micLight dispatch key, a room UUID or the spelling that matched.
+    enum LightCommand: String, CaseIterable {
+        case pause, resume, off, room
+        case micOn = "mic.on", micOff = "mic.off"
+        case musicOn = "music.on", musicOff = "music.off"
+        case repliesOn = "replies.on", repliesOff = "replies.off"
+
+        var cue: Cue {
+            switch self {
+            case .pause: .lightsPause
+            case .resume: .lightsResume
+            case .off: .lightsOff
+            case .room: .lightsRoom
+            case .micOn: .lightsMicOn
+            case .micOff: .lightsMicOff
+            case .musicOn: .lightsMusicOn
+            case .musicOff: .lightsMusicOff
+            case .repliesOn: .lightsRepliesOn
+            case .repliesOff: .lightsRepliesOff
+            }
+        }
     }
     // Bundled non-slot defaults stay typed. Named custom actions instead own
     // stable recipes in CustomCommandSound.Store; the old CustomScript asset
@@ -354,6 +381,7 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
         switch cue {
         case .slot(let slot): play(slot.cue)
         case .dedicated(let command): play(command: command)
+        case .lighting(let command): play(command.cue)
         case .custom(let identity): play(custom: identity, valid: valid)
         }
     }
@@ -533,6 +561,7 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
 enum CommandStartCue: Equatable {
     case slot(PhraseSlot)
     case dedicated(FeedbackSounds.DedicatedCommand)
+    case lighting(FeedbackSounds.LightCommand)
     case custom(CustomCommandSound.Identity)
     // Stable cue-owner/legacy preference control and fixture label. Custom playback resolves an
     // identity-specific choice before its legacy name, without changing this receipt identity.
@@ -541,6 +570,7 @@ enum CommandStartCue: Equatable {
         switch self {
         case .slot(let slot): return slot.cue.rawValue
         case .dedicated(let command): return command.rawValue
+        case .lighting(let command): return command.cue.rawValue
         case .custom(let identity): return identity.control
         }
     }

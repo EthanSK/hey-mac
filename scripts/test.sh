@@ -223,6 +223,15 @@ swiftc -swift-version 5 -parse-as-library Sources/AppPaths.swift Sources/Command
 "$build_dir/ChatTitleCatalogueTests" "$build_dir/ChatTitleCatalogueChecks.noindex"
 swiftc $detector_flags -swift-version 5 -parse-as-library Sources/VolumeAdjustment.swift Sources/AppPaths.swift Sources/CommandPhraseTiming.swift Sources/GateCore.swift Sources/CommandRepetition.swift Sources/StandaloneWake.swift Sources/CommandEnding.swift Sources/CommandPlaybackEvidence.swift Sources/CommandTimingSettings.swift Sources/SpotifyMusicIdentityContract.generated.swift Sources/VideoMusicWireContract.generated.swift Sources/VideoMusicResume.swift Sources/VideoMusicObservation.swift Sources/VideoBridge.swift Sources/AppCommands.swift Sources/Diagnostics.swift Sources/SpotifyVolumeSession.swift Sources/SpeechPreparationGate.swift Sources/CustomScriptPhrases.swift Sources/CustomActions.swift Sources/CustomCommandSound.swift Sources/NotificationReplyCore.swift Sources/FeedbackSounds.swift Tests/FeedbackSoundTests.swift -o "$build_dir/FeedbackSoundTests" -framework AppKit -framework Combine -framework AVFoundation
 "$build_dir/FeedbackSoundTests"
+# Every bundled cue needs a reproducible recipe. A clean directory catches
+# missing producers even when the checked-in WAV still passes playback tests.
+(
+    cues="$(mktemp -d "$build_dir/feedback-sounds.XXXXXX")"
+    trap 'rm -rf -- "$cues"' EXIT
+    python3 -B scripts/make-feedback-sounds.py "$cues"
+    for sound in Resources/Sounds/*.wav; do cmp "$sound" "$cues/${sound:t}"; done
+    for sound in "$cues"/*.wav; do test -f "Resources/Sounds/${sound:t}"; done
+)
 # OI-196: the highlight suite installs the real value and title parsers, exactly as GateModel does.
 swiftc $detector_flags -swift-version 5 -parse-as-library Sources/VolumeAdjustment.swift Sources/AppPaths.swift Sources/CommandPhraseTiming.swift Sources/GateCore.swift Sources/CommandRepetition.swift Sources/StandaloneWake.swift Sources/CommandEnding.swift Sources/CommandPlaybackEvidence.swift Sources/CommandTimingSettings.swift Sources/VolumeCommandGrammar.swift Sources/SpotifyVolumePhrase.swift Sources/SpotifyVolumeSession.swift Sources/ShowChatPhrase.swift Sources/CommandArgumentPresentation.swift Sources/PhraseHighlights.swift Tests/PhraseHighlightTests.swift -o "$build_dir/PhraseHighlightTests"
 "$build_dir/PhraseHighlightTests"

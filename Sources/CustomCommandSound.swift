@@ -139,7 +139,7 @@ enum CustomCommandSound {
     }
 
     // A bijection preserves unique allocated IDs while spreading adjacent IDs
-    // into different notes/rhythms. Each byte chooses pitch, length and timbre.
+    // into different notes/rhythms. Each byte chooses pitch, length and attack.
     static func notes(for recipe: UInt32) -> [UInt8] {
         var value = recipe
         value ^= value >> 16; value &*= 0x7feb352d
@@ -154,20 +154,32 @@ enum CustomCommandSound {
     // runtime custom recipes are a separate, bounded no-file-output contract.
     static func wave(recipe: UInt32, level: Double) -> Data {
         let rate = 44_100
-        let partials: [[(Double, Double)]] = [[(1, 1), (3, 0.3), (5, 0.12)],
-            [(1, 1), (2.76, 0.45), (5.4, 0.15)], [(1, 1), (2, 0.35), (3, 0.1)], [(1, 1), (1.5, 0.24)]]
+        let instruments: [[(Double, Double)]] = [
+            [(1, 1), (3, 0.3), (5, 0.12)], [(1, 1), (2.76, 0.45), (5.4, 0.15)],
+            [(1, 1), (2, 0.35), (3, 0.1)], [(1, 1), (1.5, 0.24)], [(1, 1), (2.32, 0.35), (4.25, 0.16)]
+        ]
+        let instrument = instruments[Int(recipe) % instruments.count]
+        // Keep each saved four-note recipe. Give successive custom commands different
+        // registers and accents instead of four equally loud ticks in the same octave.
+        let register = [0, 12, 5, -5, 9, 2, 14, -2][Int(recipe % 8)]
+        let accent = Int((recipe ^ (recipe >> 3)) % 4)
         var samples: [Double] = []
-        for byte in notes(for: recipe) {
-            let frequency = 261.63 * pow(2, Double(byte & 15) / 12)
+        for (index, byte) in notes(for: recipe).enumerated() {
+            let frequency = 261.63 * pow(2, Double(Int(byte & 15) + register) / 12)
+            let accented = index == accent
             let duration = 0.055 + Double((byte >> 4) & 3) * 0.012
-            let shape = partials[Int(byte >> 6)]
+            // One instrument plays the whole motif. The last two bits still
+            // distinguish each note, now by how softly the player strikes it.
+            let attack = 0.002 + 0.002 * Double(byte >> 6)
             for index in 0..<Int(Double(rate) * duration) {
                 let age = Double(index) / Double(rate)
-                let envelope = min(1, age / 0.002, (duration - age) / 0.012) * exp(-age * 18)
-                let value = shape.reduce(0.0) { $0 + $1.1 * sin(2 * Double.pi * frequency * $1.0 * age) }
+                let envelope = min(1, age / attack, (duration - age) / 0.012)
+                    * (accented ? 1 : 0.75) * exp(-age * (accented ? 13 : 24))
+                let value = instrument.reduce(0.0) { $0 + $1.1 * sin(2 * Double.pi * frequency * $1.0 * age) }
                 samples.append(envelope * value)
             }
-            samples.append(contentsOf: repeatElement(0, count: Int(Double(rate) * 0.012)))
+            let gap = index == 3 ? 0.006 : (accented ? 0.037 : 0.009)
+            samples.append(contentsOf: repeatElement(0, count: Int(Double(rate) * gap)))
         }
         let measured = loudness(samples, rate: rate)
         let peak = samples.map(abs).max() ?? 1

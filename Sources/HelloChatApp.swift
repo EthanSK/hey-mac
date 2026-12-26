@@ -1925,6 +1925,9 @@ struct CommandSoundPicker: View {
                 ForEach(FeedbackSounds.DedicatedCommand.allCases, id: \.rawValue) { command in
                     Text(soundTitle(command)).tag(command.cue.rawValue)
                 }
+                ForEach(MicLightAction.settingsCommands, id: \.command) { row in
+                    Text(row.title).tag(row.command.cue.rawValue)
+                }
                 Text("Custom command").tag(FeedbackSounds.Cue.customScript.rawValue)
             }.accessibilityIdentifier(control + "SoundPicker")
                 .help("Sound used for this command's feedback. A highlighted phrase alone doesn't confirm its action.")
