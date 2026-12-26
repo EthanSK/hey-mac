@@ -236,11 +236,20 @@ public class ReplyPlaybackEngine {
             duck = SpotifyDucking()
             updateWatching(wasWatching)
             invalidate()
-            for key in Array(taps.keys) { remove(key) }
             starts.watch([])
             timer?.cancel()
             timer = nil
-            released()
+            let gain = taps[.music]?.output?.buffer.gain
+            gain?.duck(by: 0, until: 0)
+            func finish() {
+                for key in Array(taps.keys) { remove(key) }
+                released()
+            }
+            // Let the renderer finish its normal recovery before releasing the
+            // exclusive lease. A stalled device must still yield after one fade.
+            if gain?.atUnity == false {
+                queue.asyncAfter(deadline: .now() + PlaybackGain.recoverySeconds + 0.04) { finish() }
+            } else { finish() }
         }
     }
 

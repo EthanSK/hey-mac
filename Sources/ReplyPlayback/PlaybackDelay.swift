@@ -234,6 +234,7 @@ struct SpotifyDucking {
 // Smooth level edits in the render callback. A stereo-linked soft knee
 // leaves headroom for peaks. The unity path stays sample-exact. — GPT-6.3 Astra
 final class PlaybackGain: @unchecked Sendable {
+    static let recoverySeconds = 0.32
     private let target=Atomic<Float>(1)
     private let releaseAt=Atomic<UInt64>(0)
     private let current=Atomic<Float>(1)
@@ -242,7 +243,7 @@ final class PlaybackGain: @unchecked Sendable {
     private var remaining=0
     init(rate:Double){
         rampFrames=max(1,Int(0.045*rate))
-        recoveryFrames=max(1,Int(0.32*rate))
+        recoveryFrames=max(1,Int(Self.recoverySeconds*rate))
     }
     var reduction:Int {
         Int(max(0,-20*log10(current.load(ordering:.acquiring))).rounded())
