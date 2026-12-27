@@ -1,3 +1,4 @@
+import SoundpostClient
 import Accelerate
 import Foundation
 
@@ -70,33 +71,20 @@ struct VideoSpeechDetector {
             if !left.isEmpty {
                 let last = left.count - mic.count
                 let second = left == right ? nil : right
-                func fit(_ range: ClosedRange<Int>) -> (rest: [Float], power: Float, delay: Int)? {
-                    guard let match = PlaybackProjection.fit(
-                        mic, left, second: second, train: mic.count, search: range,
-                        back: 1000, ahead: 1000, paths: 6, minimum: 0.095, floor: 0.060
-                    ) else { return nil }
-                    let remaining = PlaybackProjection.energy(match.rest, match.rest.indices)
-                    return (match.rest, remaining, last - match.index - behind)
-                }
-                // Try the last good delay or the device estimate first. Only
-                // trust it while playback explains at least 90% of the energy.
                 let radius = Self.rate / 8
                 let center = last - min(max(0, (measuredDelay ?? outputDelay) + behind), last)
-                let nearby = max(0, center - radius)...min(last, center + radius)
                 let limit = power * 0.10
-                var match = fit(nearby)
-                if nearby.count < last + 1, (match?.power ?? power) > limit {
-                    match = fit(0...last)
-                }
-                if let match {
+                if let match = MicrophoneFilters.run(NearbySpeechFilter(),
+                    .init(mic, left: left, right: second, expected: center, radius: radius)) {
+                    let delay = last - match.index - behind
                     residual = match.rest
                     clean = match.power
                     if clean <= limit {
-                        measuredDelay = match.delay
+                        measuredDelay = delay
                     } else if let measuredDelay {
                         // Another voice may match an unrelated syllable
                         // far from the last confirmed speaker delay.
-                        offPath = abs(match.delay - measuredDelay) > radius
+                        offPath = abs(delay - measuredDelay) > radius
                     }
                 }
             }

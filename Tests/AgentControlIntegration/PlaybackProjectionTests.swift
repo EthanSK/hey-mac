@@ -1,3 +1,4 @@
+import SoundpostClient
 import XCTest
 @testable import HelloChat
 

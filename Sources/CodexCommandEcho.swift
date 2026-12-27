@@ -1,3 +1,4 @@
+import SoundpostClient
 import AVFoundation
 import Observation
 
@@ -83,34 +84,7 @@ import Observation
     /// at the same delay. Any substantial independent voice keeps the command.
     /// Bound the work even for long custom phrases and AirPlay delays. — GPT-6.3 Astra
     nonisolated static func explained(_ input: [Float], by playback: [Float], alignedAt: Int) -> Bool {
-        let n = VideoSpeechDetector.window
-        guard input.count >= n + n / 2, playback.count >= n else { return false }
-        let step = max(n / 2, (input.count - n) / 12)
-        let windows = stride(from: 0, through: input.count - n, by: step).map { index in
-            (offset: index, power: PlaybackProjection.energy(input, index..<(index + n)))
-        }.sorted { $0.power > $1.power }
-        guard let peak = windows.first, peak.power > Float(n) * 0.000001 else { return false }
-        var path: Int?
-        var matched = 0
-        var energy: Float = 0, residual: Float = 0
-        for part in windows where part.power >= peak.power * 0.04 {
-            let expected = (path ?? alignedAt) + part.offset
-            let low = max(0, expected - (path == nil ? 3 * VideoSpeechDetector.rate : 160))
-            let high = min(playback.count - n, expected + (path == nil ? n : 160))
-            guard low <= high else { return false }
-            let sample = Array(input[part.offset..<(part.offset + n)])
-            let fit = PlaybackProjection.fit(sample, playback, second: nil, train: n,
-                search: low...high, back: 320, ahead: 320, paths: 5, minimum: 0.12, floor: 0.065)
-            let remaining = fit.map { PlaybackProjection.energy($0.rest, $0.rest.indices) } ?? part.power
-            if remaining > max(peak.power * 0.018, part.power * 0.26) { return false }
-            if let fit, remaining < part.power * 0.48 {
-                if path == nil { path = fit.index - part.offset }
-                matched += 1
-            }
-            energy += part.power
-            residual += remaining
-        }
-        return matched >= 2 && residual <= energy * 0.125
+        MicrophoneFilters.run(CommandSourceFilter(), .init(input, reference: playback, alignedAt: alignedAt))
     }
 
     /// Short in-memory histories on one clock. Never join across missing audio.
