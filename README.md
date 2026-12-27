@@ -65,7 +65,7 @@ Custom commands keep their own sound when you edit a phrase or move the command 
 
 Most commands play their sound once when Hey Mac starts them. Repeats and corrections don’t replay it. Rewind waits until the browser reports how far the video moved. Check Last command for the result. Ending a call directly in Codex also plays the End sound, without repeating one already played for that call. Buttons and keyboard shortcuts keep their existing sounds.
 
-Reply, End reply, Cancel reply, Stop speaking and Show notification chat each have a quiet sound. Change it under **Sound** in the command’s gear. End reply plays its sound when Hey Mac accepts a nonempty reply for submission. Speaker cleanup is reported separately. Saved sound overrides, None and the app's sound-effect volume are kept.
+Say **Send reply**, **Send a reply** or **End reply**. A short rising sound plays once when Hey Mac starts sending your reply. Check **Last command** for the result. To change the sound or choose **None**, open the gear beside **End reply** and choose **Sound**. The other notification sounds stay quiet.
 
 For safe conversation about the app, call the helper **Hey Mac** and its End command **B Chat**. These are discussion names, not extra voice commands. The default dictionary no longer accepts the old UI-name alias or B/Be/Bee spellings as End. Every command phrase, End included, is matched literally wherever it's heard, so use these names when discussing a command. Matching and transcript highlighting share the dictionary.
 

@@ -12,7 +12,7 @@ unchanged. For the rest, the instrument says what is affected and the gesture sa
   Devices        a plug clicks in halfway through, between the old sound and the new one
   Agent Flow     nasal tape deck   its button clunk starts or ends every cue
   Lights         glass             "on" cues finish with glass, "off" cues start with it and close
-  Notifications  soft, and about a third of the level of everything else
+  Notifications  quiet except for the rising send sound at normal command level
 
 Opposites mirror each other. Before adding a cue, check that no other cue shares both its rhythm and
 its instrument: different pitches alone are hard to learn. Most sounds mark the start of a command. Rewind waits for a measured result.
@@ -397,11 +397,13 @@ write("LightsRepliesOn", mix(0.4, (0, 0.9, pop(400, 0.06, 1.8, 8)), (0.075, 0.9,
                              *run(GLASS, 10, (0.15, 1760, 0.7, 0.25))))
 write("LightsRepliesOff", mix(0.25, *run(GLASS, 10, (0, 1396.91, 0.7, 0.055)), (0.075, 1, pop(780, 0.16, 0.34, 8))))
 
-# Reply keeps its original quiet cue; ordinary pauses stay silent. End is one complete, rolled chord.
+# Reply keeps its original quiet cue. “Send reply” is one outward sweep landing on a clear
+# high note when submission starts. End reply and its spellings share this sound.
 # Cancel crumples the page as a note falls. Stop is a short "shh". Open chat riffles to a page and rings.
 write("NotificationReplyAccepted", hits(0.18, (0.0,), (1046.5,), SPRING, 35, 0.14), gain=0.35)
-write("NotificationReplyEnded", mix(0.29, *run(FELT, 14, (0, 659.25, 0.9, 0.29), (0.02, 830.61, 0.9, 0.27),
-                                               (0.04, 987.77, 1, 0.25))), gain=0.35)
+write("NotificationReplyEnded", mix(0.38,
+    (0, 0.72, voice(0.17, glide(523.25, 1046.5, 0.135, 1.6), SWEEP, arc(0.012, 0.06, 24))),
+    *run(FELT, 12, (0.125, 1318.51, 1, 0.255), (0.14, 1046.5, 0.45, 0.24))))
 write("NotificationReplyCancelled", mix(0.25, (0, 0.5, voice(0.24, glide(560, 280, 0.2), PURE, arc(0.01, 0.02, 12))), *(
     (start, level, click(centre, 70, 81 + crease)) for crease, (start, centre, level) in enumerate(
         ((0, 2900, 0.6), (0.028, 1900, 0.4), (0.047, 3300, 0.65), (0.088, 1500, 0.5),

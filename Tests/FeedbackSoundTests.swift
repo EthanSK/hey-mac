@@ -183,6 +183,9 @@ private func auditoryShape(_ samples: [Double]) -> [Float] {
               "Every notification control owns one distinct default outside PhraseSlot")
         check(NotificationReplyControl.reply.feedbackCommand.rawValue == Cue.notificationReplyAccepted.rawValue,
               "Reply retains the existing saved sound-override key")
+        check(NotificationReplyControl.end.feedbackCommand == .notificationEnd
+              && FeedbackSounds.DedicatedCommand.notificationEnd.cue == .notificationReplyEnded,
+              "Send reply keeps the End reply sound and its saved overrides")
         for command in FeedbackSounds.DedicatedCommand.allCases {
             check(FeedbackSounds.selected("default", default: command.cue) == command.cue, "Default resolves to the dedicated cue")
             check(FeedbackSounds.selected("off", default: command.cue) == nil, "Explicit off stays silent")
@@ -308,7 +311,11 @@ private func auditoryShape(_ samples: [Double]) -> [Float] {
         let shapes = waves.mapValues { fingerprint($0.samples, rate: $0.rate) }
         for cue in notificationCues {
             let level = loudness(waves[cue]!.samples, rate: 44_100)
-            check(level > reference * 0.3 && level < reference * 0.4, "Notification control cues retain the quiet acknowledgement level")
+            if cue == .notificationReplyEnded {
+                check(abs(level - reference) <= reference * 0.1, "Send reply is as audible as a regular command")
+            } else {
+                check(level > reference * 0.3 && level < reference * 0.4, "Other notification controls stay quiet")
+            }
             for other in Cue.allCases where other != cue {
                 let distance = zip(shapes[cue]!, shapes[other]!).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) }.squareRoot()
                 check(distance >= 0.4, "\(cue.rawValue) differs from \(other.rawValue)")

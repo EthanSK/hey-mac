@@ -35,8 +35,10 @@ import Foundation
             var draft = waiting(send)
             draft.observe(heard("Reply yes " + finish, batch: utterance, stable: 2), now: 12)
             check(!draft.canDispatch && draft.draftText == "yes", "Wait for a complete finish phrase")
+            check(!draft.acceptedControls.contains(.end), "A partial \(finish) stays silent")
             draft.observe(heard("Reply yes " + finish, batch: utterance), now: 12.1)
             check(draft.canDispatch && draft.body == "yes", "Each finish phrase submits the same body")
+            check(draft.acceptedControls == [.reply, .end], "Only the accepted \(finish) earns the send sound")
             draft.queued()
             draft.observe(heard("Reply yes " + finish, batch: utterance), now: 12.2)
             check(!draft.canDispatch && draft.phase == .queued, "Never submit the same notification twice")
@@ -45,6 +47,7 @@ import Foundation
             var draft = waiting(send)
             draft.observe(heard(text), now: 13)
             check(!draft.canDispatch, "No empty, negated or embedded Send reply submission")
+            check(!draft.acceptedControls.contains(.end), "No send sound for \(text)")
         }
         var screenshot = waiting(send)
         screenshot.observe(heard("Reply It is now done. Send a reply."), now: 14)
