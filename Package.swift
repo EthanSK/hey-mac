@@ -3,7 +3,7 @@ import PackageDescription
 let package = Package(
     name: "HelloChat",
     platforms: [.macOS(.v15)],
-    dependencies: [.package(url: "https://github.com/EthanSK/soundpost.git", revision: "ac6662f1e8c06896a9a779f59cf6cd55dce55fc2"),
+    dependencies: [.package(url: "https://github.com/EthanSK/soundpost.git", revision: "f194308d8bce3d8783477979e1953c214b2dad5d"),
                    .package(path: "Sources/CodexVoiceChangeDetector"),
                    .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4", traits: []),
                    .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1")],
