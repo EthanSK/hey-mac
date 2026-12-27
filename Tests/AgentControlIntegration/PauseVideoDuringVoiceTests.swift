@@ -238,6 +238,7 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
         }
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
         var position = 0
+        var lastCapture = ProcessInfo.processInfo.systemUptime
         func feed(voice: Bool, playback: Bool, late: Bool = false, dropped: Bool = false) async throws {
             let frames = 960
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
@@ -253,8 +254,13 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
                 samples[index] = 0.20 * speaker + (voice ? local : 0)
             }
             position += frames
-            try await Task.sleep(for: .milliseconds(85))
+            // Pace the synthetic mic by its sample count. Sleeping an extra
+            // 85 ms after each comparison can insert an unintended 300 ms
+            // mic gap on a busy runner and reset the observed quiet interval.
+            let remaining = lastCapture + Double(frames) / format.sampleRate - ProcessInfo.processInfo.systemUptime
+            if remaining > 0 { try await Task.sleep(for: .seconds(remaining)) }
             let time = ProcessInfo.processInfo.systemUptime
+            lastCapture = time
             let callback = try XCTUnwrap(listener.onLiveMicrophone)
             if late {
                 callback(buffer, time, false)

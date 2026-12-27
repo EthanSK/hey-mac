@@ -155,6 +155,7 @@ private struct SettingsDialog<Actions: View>: ViewModifier {
     @Environment(\.settingsOutsideClick) private var outside
     @Environment(\.paletteSize) private var palette
     @State private var measuredHeight: CGFloat?
+    @State private var viewportWidth: CGFloat?
     @State private var confirming = false
 
     private func requestClose() {
@@ -183,8 +184,9 @@ private struct SettingsDialog<Actions: View>: ViewModifier {
             ScrollView([.vertical, .horizontal]) {
                 content
                     .environment(\.inSettingsDialog, true)
-                    .frame(width: bounds.width, alignment: .leading)
+                    .frame(width: min(viewportWidth ?? bounds.width, bounds.width), alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .background(DialogViewport(width: $viewportWidth))
                     .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { value in
                         if value > 0 { measuredHeight = value }
                     }
@@ -201,6 +203,36 @@ private struct SettingsDialog<Actions: View>: ViewModifier {
             Button("Discard", role: .destructive) { dismiss() }
                 .help("Close without saving your changes.")
         } message: { Text("Your changes to “\(title)” haven’t been saved.") }
+    }
+}
+
+// Always-visible scroll bars take space inside the SwiftUI scroll view.
+// Use the actual AppKit viewport so that fitting rows don't scroll sideways.
+private struct DialogViewport: NSViewRepresentable {
+    @Binding var width: CGFloat?
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.width = $width }
+
+    final class Probe: NSView {
+        var width: Binding<CGFloat?>?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+            guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+            clip.postsFrameChangedNotifications = true
+            center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: clip)
+            resized()
+        }
+        @objc private func resized(_ notification: Notification? = nil) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window != nil, let value = enclosingScrollView?.contentSize.width,
+                      value > 0, value != width?.wrappedValue else { return }
+                width?.wrappedValue = value
+            }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

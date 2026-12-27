@@ -541,15 +541,19 @@ private struct LightingCommands: View {
 }
 
 struct LightCommandSounds: View {
+    @State private var compact = false
     @ObservedObject var model: GateModel
 
     var body: some View {
         AppOptionsDialog(title: "Light commands", symbol: "speaker.wave.2") {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 ForEach(MicLightAction.settingsCommands, id: \.command) { row in
+                    let label = Text(row.title).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
+                    if compact {
+                        GridRow { label.gridCellColumns(2) }
+                    }
                     GridRow {
-                        Text(row.title).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityHidden(true)
+                        if !compact { label }
                         CommandSoundPicker(control: row.command.cue.rawValue, title: row.title,
                                            defaultCue: row.command.cue, preview: model.previewSound)
                             .labelsHidden().frame(minWidth: 155)
@@ -557,6 +561,8 @@ struct LightCommandSounds: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: Bool.self) { $0.size.width < 380 } action: { compact = $0 }
         }
     }
 }

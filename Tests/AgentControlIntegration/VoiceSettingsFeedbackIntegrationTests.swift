@@ -211,7 +211,17 @@ import XCTest
                     (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrollViews)
                 }
                 let scroll = try XCTUnwrap(scrollViews(view).first)
-                XCTAssertLessThanOrEqual(scroll.documentView?.frame.width ?? .infinity, scroll.contentSize.width + 1)
+                for style in [NSScroller.Style.overlay, .legacy] {
+                    scroll.scrollerStyle = style
+                    let document = try XCTUnwrap(scroll.documentView)
+                    let deadline = Diagnostics.now + 3
+                    repeat {
+                        try await Task.sleep(for: .milliseconds(30))
+                        view.layoutSubtreeIfNeeded()
+                    } while abs(document.frame.width - scroll.contentSize.width) > 1 && Diagnostics.now < deadline
+                    XCTAssertEqual(scroll.scrollerStyle, style)
+                    XCTAssertEqual(document.frame.width, scroll.contentSize.width, accuracy: 1)
+                }
             }
         }
         XCTAssertTrue(player.writes.isEmpty)

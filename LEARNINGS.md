@@ -1,5 +1,10 @@
 # Hey Mac engineering notes
 
+## 27 December 2026 — Test both scroll bar styles and pace microphone fixtures
+
+- Reproduced the hosted Light commands width failure by setting the offscreen scroll view to legacy. Its AppKit viewport was 17 points narrower than the SwiftUI dialog. Measure the actual viewport, check both styles, and inspect the rightmost button as well as document width. The grid could still clip Remove even when the document fit.
+- The synthetic 8 kHz microphone delivers 960 samples every 120 ms. Include comparison time in that cadence. An additional fixed sleep after each comparison can create a separate microphone gap during the dropped playback callback test. Keep the early-hold and final-release assertions and the real freshness checks.
+
 ## 27 December 2026 — Click the actual editor control in offscreen tests
 
 - In the hosted editor test the bottom scroll offset moved by 17 points after closing a sheet. A fixed click 16 points below the top of the form also missed Add argument. Both passed locally. Exercise scroll preservation away from the clamped bottom and click the measured SwiftUI button centre in window coordinates. Keep the real mouse events, draft growth, Keep editing, Discard, no-save and no-click-through checks. The geometry preference is debug-only.
