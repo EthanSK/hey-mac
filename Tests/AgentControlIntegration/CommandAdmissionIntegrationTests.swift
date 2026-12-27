@@ -782,6 +782,11 @@ import XCTest
         try await check("stop mic light", matches: true, target: .source(.mic, false))
         try await check("stop mic light codex", matches: true, target: .source(.replies, false))
         try await check("set mic light unknown", matches: false)
+        for name in ["lights action", "light cue", "mic light"] {
+            for noun in ["mic", "microphone"] {
+                try await check("set \(name) \(noun) off", matches: true, target: .source(.mic, false))
+            }
+        }
         for phrase in ["set mic light kitchen", "set mike light in the kitchen", "start microphone light kitchen"] {
             try await check(phrase, matches: true, target: .micLight(room))
         }

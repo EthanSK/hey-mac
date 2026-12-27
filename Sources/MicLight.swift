@@ -89,6 +89,9 @@ struct MicLightAction: Equatable {
          Self(words: "Stop " + name, target: .source(.mic, false))]
     }
     private static let musicPhrases = ["Start " + LightsActionApp.name + " music", "Start music lights"]
+    // Only a bare shortcut can still acquire a room or a source. A full
+    // “Set Lights Action mic off” needs no more words. — GPT-6.3 Astra
+    private static let bareMicShortcuts = Set(micShortcuts.map(\.words))
     static let sessionWords = Set((session + micShortcuts).flatMap { [$0.words] + $0.stockSpellings }.map(PhraseMatcher.words))
 
     static let namedSources: [Self] = names.flatMap { name in
@@ -169,7 +172,7 @@ struct MicLightAction: Equatable {
         let forms = similar ? PhraseDictionaries([PhraseList.key(words): effectiveSpellings]) : .init()
         var pattern = PhrasePattern(text: words, similar: similar, dictionaries: forms, targetOwner: Self.key)
         pattern.acceptsSpecificTarget = target == .pause || target == .resume || target == .off ||
-            target == .micLight(nil) || target == .source(.mic, false) || Self.musicPhrases.contains(words) ||
+            Self.bareMicShortcuts.contains(words) || Self.musicPhrases.contains(words) ||
             Self.sourcePrefixes.contains(words) || Self.roomPrefixes.contains(PhraseList.key(words))
         return pattern
     }
