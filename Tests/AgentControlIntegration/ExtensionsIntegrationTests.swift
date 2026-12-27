@@ -774,6 +774,33 @@ import XCTest
         XCTAssertEqual(app.requests.compactMap { $0["op"] as? String }.filter { !["status", "voice"].contains($0) }, ["resume"])
     }
 
+    func testRoomShortcutsRunFromOffAndNeverWriteTheSharedRoomOrOtherSources() async throws {
+        let app = Lights(), light = MicLight()
+        let bridge = LumaBeatBridge(exchange: app.reply)
+        light.bind(bridge)
+        let id = UUID().uuidString.lowercased()
+        app.state["rooms"] = [["name":"Kitchen","id":id,"protected":false,"available":true]]
+        app.state["micRoom"] = "voice"
+        app.state["musicRooms"] = "speaker"
+        app.state["musicStatus"] = "dark"
+        await bridge.send("rooms")
+        for (speech, fields) in [("set mic light kitchen", ["mic","micRoom"]),
+                                 ("start lights action music kitchen", ["music","musicRooms"]),
+                                 ("stop mic light", ["mic"])] {
+            let command = try XCTUnwrap(light.actions.first { $0.words.lowercased() == speech })
+            let success = await light.apply(command.target, requireMic: true)
+            XCTAssertTrue(success)
+            XCTAssertEqual(Set(try XCTUnwrap(app.writes.last).keys), Set(fields + ["op"]))
+            XCTAssertEqual(app.state["room"] as? String, "all")
+        }
+        XCTAssertEqual(bridge.report?.micRoom, id)
+        XCTAssertEqual(bridge.report?.musicRooms, id)
+        XCTAssertEqual(bridge.report?.music, true)
+        XCTAssertEqual(bridge.report?.mic, false)
+        XCTAssertEqual(bridge.report?.replies, false)
+        XCTAssertEqual(app.writes.count, 3)
+    }
+
     func testWholeMicLightPauseAndResumeKeepTheCompanionsExactMix() async throws {
         let app = Lights(), light = MicLight()
         app.state["paused"] = false
@@ -788,30 +815,30 @@ import XCTest
             let result = await light.apply(target, requireMic: true)
             XCTAssertEqual(result, expected)
         }
-        try await run("start mic light", false)
+        try await run("start lights action", false)
         XCTAssertEqual(app.requests.count, 1)
         for bits in 1...7 {
             let mix = ["mic": bits & 1 != 0, "music": bits & 2 != 0, "replies": bits & 4 != 0]
             for (k,v) in mix { app.state[k] = v }
             app.state["active"] = true
             app.requests = []
-            try await run("stop mic light")
-            try await run("stop mic light")
+            try await run("stop lights action")
+            try await run("stop lights action")
             XCTAssertEqual(bridge.report?.paused, true)
             XCTAssertEqual(app.state["resumeSources"] as? [String:Bool], mix)
-            try await run("start mic light")
-            try await run("start mic light")
+            try await run("start lights action")
+            try await run("start lights action")
             let mutations = app.requests.compactMap { $0["op"] as? String }.filter { !["status", "voice"].contains($0) }
             XCTAssertEqual(mutations, ["pause", "resume"])
             for (k,v) in mix { XCTAssertEqual(app.state[k] as? Bool, v) }
         }
         app.state["paused"] = nil
         app.requests = []
-        try await run("stop mic light", false)
+        try await run("stop lights action", false)
         XCTAssertEqual(app.requests.count, 1)
         app.state["paused"] = false
         app.state["updating"] = true
-        try await run("stop mic light", false)
+        try await run("stop lights action", false)
         XCTAssertEqual(app.requests.count, 2)
     }
 
@@ -925,7 +952,7 @@ import XCTest
             XCTAssertTrue(action.pattern.acceptsSpecificTarget)
         }
         XCTAssertEqual(Set(forms.map { PhraseList.key($0.words) }).count, forms.count)
-        for old in forms where old.words.lowercased().contains("mic light") && !old.words.contains("Codex mic light") {
+        for old in forms where old.words.lowercased().contains("mic light") && !old.words.contains("Codex mic light") && !["Set mic light", "Start mic light", "Stop mic light"].contains(old.words) {
             for name in ["Lights Action", "Light Cue"] {
                 let updated = old.words.replacingOccurrences(of: "mic light", with: name, options: .caseInsensitive)
                 XCTAssertEqual(forms.first { $0.words == updated }?.target, old.target, updated)
@@ -939,7 +966,7 @@ import XCTest
         }
         let choices = MicLightAction.commands(rooms, reserved: [], shared: true)
         for room in rooms {
-            for name in ["Lights Action", "Light Cue", "mic light"] {
+            for name in ["Lights Action", "Light Cue"] {
                 let form = try XCTUnwrap(choices.first { $0.words == "Set \(name) \(room.name)" })
                 XCTAssertEqual(form.target, .room(room.id))
                 XCTAssertEqual(form.pattern.acceptsSpecificTarget, room.name == "Codex")

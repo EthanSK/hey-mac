@@ -23,7 +23,11 @@ struct MicLightAction: Equatable {
     // Keep these spellings on the complete command. Never teach the shorter
     // whole-app Resume command or Open app to accept “light action”. — GPT-6.3 Astra
     var stockSpellings: [String] {
-        guard target == .source(.music, true), words == "Start \(LightsActionApp.name) music" else { return [] }
+        if words.contains("mic light"), target == .source(.mic, false) || target.isMicStart {
+            return ["mike light", "mic lights", "mike lights"].map { words.replacingOccurrences(of: "mic light", with: $0) }
+        }
+        guard (target == .source(.music, true) || target.isMusicStart),
+              words.hasPrefix("Start \(LightsActionApp.name) music") else { return [] }
         return ["Light Action", "Light Actions", "Lights Actions"].map {
             words.replacingOccurrences(of: LightsActionApp.name, with: $0)
         }
@@ -52,9 +56,14 @@ struct MicLightAction: Equatable {
     }
     enum Target: Hashable {
         case off, all, room(UUID), source(Source, Bool), pause, resume
+        // “Set mic light” and “Start Lights Action music kitchen” run on
+        // the existing source switches. Never switch audio. — GPT-6.3 Astra
+        case micLight(UUID?), musicLights(UUID)
+        var isMicStart: Bool { if case .micLight = self { return true }; return false }
+        var isMusicStart: Bool { if case .musicLights = self { return true }; return false }
         var needsCompanion: Bool {
             switch self {
-            case .source, .pause, .resume: true
+            case .source, .micLight, .musicLights, .pause, .resume: true
             default: false
             }
         }
@@ -71,10 +80,16 @@ struct MicLightAction: Equatable {
         [Self(words: "Resume " + name, target: .resume), Self(words: "Pause " + name, target: .pause),
          Self(words: name + " resume", target: .resume), Self(words: name + " pause", target: .pause)]
     }
-    static let session = names.flatMap { name in
-        [Self(words: "Start " + name, target: .resume), Self(words: "Stop " + name, target: .pause)] + pauseAndResume(name)
+    static let session = names.flatMap { name -> [Self] in
+        if name == LightsActionApp.micLight.lowercased() { return pauseAndResume(name) }
+        return [Self(words: "Start " + name, target: .resume), Self(words: "Stop " + name, target: .pause)] + pauseAndResume(name)
     }
-    static let sessionWords = Set(session.map { PhraseMatcher.words($0.words) })
+    private static let micShortcuts = ["mic light", "microphone light"].flatMap { name in
+        [Self(words: "Set " + name, target: .micLight(nil)), Self(words: "Start " + name, target: .micLight(nil)),
+         Self(words: "Stop " + name, target: .source(.mic, false))]
+    }
+    private static let musicPhrases = ["Start " + LightsActionApp.name + " music", "Start music lights"]
+    static let sessionWords = Set((session + micShortcuts).flatMap { [$0.words] + $0.stockSpellings }.map(PhraseMatcher.words))
 
     static let namedSources: [Self] = names.flatMap { name in
         Source.allCases.flatMap { source in
@@ -96,7 +111,7 @@ struct MicLightAction: Equatable {
         [Self(words: "Start " + name, target: .source(.replies, true)),
          Self(words: "Stop " + name, target: .source(.replies, false))]
     }
-    static let switches = session + namedSources + codexAliases + sourceSwitches
+    static let switches = session + micShortcuts + namedSources + codexAliases + sourceSwitches
     private static let sourceSwitches: [Self] = Source.allCases.flatMap { source in
         (LightsActionApp.spokenNames + ["Mod Mic"]).flatMap { prefix in
             source.names.flatMap { name in
@@ -117,6 +132,8 @@ struct MicLightAction: Equatable {
         case .resume: .resume
         case .pause: .pause
         case .off: words.lowercased().hasPrefix("stop ") ? .pause : .off
+        case .micLight: .micOn
+        case .musicLights: .musicOn
         case .all, .room: .room
         case .source(.mic, let on): on ? .micOn : .micOff
         case .source(.music, let on): on ? .musicOn : .musicOff
@@ -152,8 +169,26 @@ struct MicLightAction: Equatable {
         let forms = similar ? PhraseDictionaries([PhraseList.key(words): effectiveSpellings]) : .init()
         var pattern = PhrasePattern(text: words, similar: similar, dictionaries: forms, targetOwner: Self.key)
         pattern.acceptsSpecificTarget = target == .pause || target == .resume || target == .off ||
+            target == .micLight(nil) || target == .source(.mic, false) || Self.musicPhrases.contains(words) ||
             Self.sourcePrefixes.contains(words) || Self.roomPrefixes.contains(PhraseList.key(words))
         return pattern
+    }
+
+    static func roomShortcuts(_ rooms: [MicLightRoom]) -> [Self] {
+        let groups = Dictionary(grouping: rooms, by: { PhraseList.key($0.name) })
+        let starts = micShortcuts.filter { $0.target.isMicStart }.map(\.words)
+        let choices = rooms.flatMap { room -> [Self] in
+            guard !room.protected, !PhraseMatcher.words(room.name).isEmpty,
+                  groups[PhraseList.key(room.name)]?.count == 1 else { return [] }
+            let suffixes = [" ", " in ", " in the "].map { $0 + room.name }
+            return suffixes.flatMap { suffix in
+                starts.map { Self(words: $0 + suffix, target: .micLight(room.id)) } +
+                musicPhrases.map { Self(words: $0 + suffix, target: .musicLights(room.id)) }
+            }
+        }
+        let counts = Dictionary(grouping: choices, by: { PhraseList.key($0.words) })
+        let reserved = Set(switches.map { PhraseList.key($0.words) } + ["set mic light all rooms"])
+        return choices.filter { counts[PhraseList.key($0.words)]?.count == 1 && !reserved.contains(PhraseList.key($0.words)) }
     }
 
     static func commands(_ rooms: [MicLightRoom], reserved: Set<String>, shared: Bool = false) -> [Self] {
@@ -163,6 +198,7 @@ struct MicLightAction: Equatable {
             var forms = [Self(words: "Set \(name) all rooms", target: .all)]
             if !shared { forms.append(Self(words: "Stop " + name, target: .off)) }
             forms.append(Self(words: "Turn off " + name, target: .off))
+            if shared && name == LightsActionApp.micLight.lowercased() { return forms }
             return forms + eligible.map { Self(words: "Set \(name) " + $0.name, target: .room($0.id)) }
         }
         let counts = Dictionary(grouping: choices, by: { PhraseList.key($0.words) })
@@ -441,7 +477,7 @@ struct MicLightHelper {
         guard let bridge, !bridge.busy, bridge.pending.isEmpty, !busy else { return }
         syncController()
         guard bridge.instance != nil else { return }
-        if shared && rooms.isEmpty && bridge.report == nil {
+        if shared && rooms.isEmpty {
             if await bridge.send("rooms").state == .confirmed { return }
         }
         await bridge.send("status")
@@ -493,7 +529,8 @@ struct MicLightHelper {
         return result.state == .confirmed
     }
     var actions: [MicLightAction] {
-        (enabled ? MicLightAction.commands(rooms, reserved: [], shared: shared) : []) + (shared ? MicLightAction.switches : [])
+        let regular = enabled ? MicLightAction.commands(rooms, reserved: [], shared: shared) : []
+        return regular + (shared ? MicLightAction.switches + MicLightAction.roomShortcuts(rooms) : [])
     }
     static let enabledKey = "micLightEnabled"
     static let roomKey = "micLightRoom"
@@ -592,6 +629,8 @@ struct MicLightHelper {
         case .pause: return "Pause Lights Action"
         case .resume: return "Resume Lights Action"
         case .source(let source, _): return source.names[0]
+        case .micLight: return "Microphone"
+        case .musicLights: return "Music"
         case .all: return "All eligible rooms"
         case .room(let id): return rooms.first(where: { $0.id == id })?.name ?? "Room unavailable"
         }
@@ -600,7 +639,7 @@ struct MicLightHelper {
     func canUse(_ target: MicLightAction.Target) -> Bool {
         switch target {
         case .off: return enabled
-        case .source, .pause, .resume: return shared && sharedProcess == bridge?.instance
+        case .source, .micLight, .musicLights, .pause, .resume: return shared && sharedProcess == bridge?.instance
         case .all: return rooms.contains(where: \.selectable)
         case .room(let id): return rooms.contains { $0.id == id && $0.selectable }
         }
@@ -704,6 +743,23 @@ struct MicLightHelper {
         }
         guard report.available, report.updating != true, !busy else {
             return .notSent(report.updating == true || busy ? "Lights Action is still updating." : report.status)
+        }
+        var fields: [String:Any] = [:]
+        switch target {
+        case .micLight(let room):
+            fields = ["mic": true, "micRoom": room?.uuidString.lowercased() ?? "voice"]
+        case .musicLights(let room):
+            fields = ["music": true, "musicRooms": room.uuidString.lowercased()]
+        default: break
+        }
+        if !fields.isEmpty {
+            guard report.paused != true else { return .notSent("Resume Lights Action first.") }
+            guard report.micRoom != nil else { return .notSent("Update Lights Action to choose a room for one source.") }
+            busy = true
+            defer { busy = false }
+            let outcome = await bridge.update(fields, before: limit)
+            if let message = outcome.message { status = message }
+            return outcome.state == .confirmed ? .confirmed : .unconfirmed
         }
         if case .source(let source, let wanted) = target {
             // Repeating Off while paused must not rewrite the saved resume list.

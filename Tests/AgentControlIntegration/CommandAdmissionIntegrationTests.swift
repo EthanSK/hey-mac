@@ -733,9 +733,16 @@ import XCTest
         _ = try XCTUnwrap(model.armCommandFixtureIsolation())
         model.soundEffects = false
         model.commandFixtureRunningModel(.nemotron560)
-        model.fixtureLightSwitches(LumaBeatBridge { _, _ in
-            XCTFail("No live light operation"); throw LumaBeatBridge.Failure.unavailable
-        })
+        let room = UUID()
+        let bridge = LumaBeatBridge { _, _ in
+            try JSONSerialization.data(withJSONObject: ["ok":true, "version":1, "room":"all",
+                "rooms":[["id":room.uuidString,"name":"Kitchen","protected":false,"available":true]],
+                "status":"Off", "mic":false, "music":false, "replies":false, "active":false,
+                "callActive":false, "musicActive":false, "source":"off", "speaking":false,
+                "leadMs":120, "available":true, "micRoom":"voice", "musicRooms":"speaker"])
+        }
+        model.fixtureLightSwitches(bridge)
+        await bridge.send("rooms")
         let primary = "Start Lights Action music"
         let spellings = ["Start Light Action music", "Start Light Actions music", "Start Lights Actions music"]
         func effective() throws -> [String] {
@@ -745,7 +752,7 @@ import XCTest
             XCTAssertEqual(phrase.configuredSpellings, spellings)
             return phrase.effectiveSpellings
         }
-        func check(_ speech: String, matches: Bool) async throws {
+        func check(_ speech: String, matches: Bool, target: MicLightAction.Target = .source(.music, true)) async throws {
             runs.removeAll()
             targets.removeAll()
             let clock: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
@@ -765,7 +772,17 @@ import XCTest
                 capturedAt: now, inputAudioTime: end, liveDeadline: now + 3, nativeCustomGrouping: true, audioTime: end))
             await model.commandFixtureEndingTask?.value
             XCTAssertEqual(runs, matches ? [MicLightAction.key] : [], speech)
-            XCTAssertEqual(targets, matches ? [.source(.music, true)] : [], speech)
+            XCTAssertEqual(targets, matches ? [target] : [], speech)
+        }
+        try await check("set mic light", matches: true, target: .micLight(nil))
+        try await check("stop mic light", matches: true, target: .source(.mic, false))
+        try await check("stop mic light codex", matches: true, target: .source(.replies, false))
+        try await check("set mic light unknown", matches: false)
+        for phrase in ["set mic light kitchen", "set mike light in the kitchen", "start microphone light kitchen"] {
+            try await check(phrase, matches: true, target: .micLight(room))
+        }
+        for phrase in ["start lights action music kitchen", "start light action music in the kitchen", "start music lights kitchen"] {
+            try await check(phrase, matches: true, target: .musicLights(room))
         }
         XCTAssertEqual(try effective(), spellings)
         for phrase in [primary] + spellings { try await check(phrase.lowercased(), matches: true) }

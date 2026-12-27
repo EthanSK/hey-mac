@@ -36,7 +36,7 @@ struct LumaBeatReport: Codable, Equatable {
     var appDuckingState, appDuckingReason, appDuckingApp: String?
     var appDuckingReductionDb, appDuckingDips: Int?
     var appDuckingApps: [OtherApp]?
-    var musicStatus: String?
+    var musicStatus, micRoom, musicRooms: String?
     var commandPulseProtocol: Int?
     var commandPulseAvailable: Bool?
     var commandPulseReason: String?
@@ -62,7 +62,7 @@ struct LumaBeatReport: Codable, Equatable {
         let others = appDuckingApps ?? []
         let labels = apps + [musicApp, musicAppName, appDuckingApp].compactMap { $0 } + others.flatMap { [$0.id, $0.name] }
         return apps.count <= 128 && others.count <= 32 &&
-            (musicStatus.map { ["off","starting","waiting","playing","held","unavailable"].contains($0) } ?? true) &&
+            (musicStatus.map { ["off","starting","waiting","playing","held","dark","unavailable"].contains($0) } ?? true) &&
             labels.allSatisfy { !$0.isEmpty && $0.utf8.count <= 512 && $0.rangeOfCharacter(from: .controlCharacters) == nil } &&
             [musicLamps, voiceLamps].compactMap { $0 }.allSatisfy { $0 >= 0 } &&
             (voiceSource.map { ["idle", "mic", "replies"].contains($0) } ?? true)
@@ -88,6 +88,8 @@ struct LumaBeatReport: Codable, Equatable {
         if let db = request["spotifyDuckingDb"] as? Int, report.spotifyDuckingDb != db { throw LumaBeatBridge.Failure.unconfirmed }
         if let wanted = request["appDucking"] as? Bool, report.appDucking != wanted { throw LumaBeatBridge.Failure.unconfirmed }
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
+        if let wanted = request["micRoom"] as? String, wanted.lowercased() != report.micRoom?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
+        if let wanted = request["musicRooms"] as? String, wanted.lowercased() != report.musicRooms?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }
         return report
@@ -426,19 +428,18 @@ struct LumaBeatReport: Codable, Equatable {
         }
     }
 
-    // “Start Mic Light” is Resume, never an instruction to turn every
-    // source on. The signed companion keeps the only saved combination.
+    // “Start Lights Action” restores the saved mix, including no sources
+    // when Pause everything suspended just the command flashes. — GPT-6.3 Astra
     func setLightingPaused(_ pause: Bool, from initial: LumaBeatReport, before deadline: Double) async -> Bool {
         guard !busy, pending.isEmpty, instance != nil, !Task.isCancelled,
               initial.available, initial.updating != true, let wasPaused = initial.paused else { return false }
         let expected: LumaBeatReport.Sources
         if pause {
-            if !initial.active { return !initial.mic && !initial.music && !initial.replies }
-            guard !wasPaused else { return false }
+            if wasPaused { return !initial.active && !initial.mic && !initial.music && !initial.replies }
             expected = .init(mic: initial.mic, music: initial.music, replies: initial.replies)
         } else {
             if initial.active { return !wasPaused && (initial.mic || initial.music || initial.replies) }
-            guard let prior = initial.resumeSources, prior.mic || prior.music || prior.replies else {
+            guard let prior = initial.resumeSources, wasPaused || prior.mic || prior.music || prior.replies else {
                 detail = "Choose a source in Lights Action first."
                 return false
             }
@@ -449,7 +450,7 @@ struct LumaBeatReport: Codable, Equatable {
             if pause {
                 return !report.active && !report.mic && !report.music && !report.replies && report.resumeSources == expected
             }
-            return report.active && report.mic == expected.mic && report.music == expected.music && report.replies == expected.replies
+            return report.active == (expected.mic || expected.music || expected.replies) && report.mic == expected.mic && report.music == expected.music && report.replies == expected.replies
         }
         return result.state == .confirmed
     }
@@ -484,8 +485,14 @@ struct LumaBeatReport: Codable, Equatable {
                       currentReport?.supportsDucking == true else {
                     return .init(.invalid, message: "Check Spotify volume in Lights Action first.")
                 }
-            } else if arguments.isEmpty || !Set(arguments.keys).isSubset(of: ["music","mic","replies","room","leadMs"]) {
+            } else if arguments.isEmpty || !Set(arguments.keys).isSubset(of: ["music","mic","replies","room","micRoom","musicRooms","leadMs"]) {
                 return .init(.invalid, message: "Choose a setting for the Lights Action app.")
+            }
+            if let room = arguments["micRoom"] as? String, room != "voice", UUID(uuidString: room) == nil {
+                return .init(.invalid, message: "Choose a microphone room or use the voice room.")
+            }
+            if let room = arguments["musicRooms"] as? String, !["speaker","all"].contains(room), UUID(uuidString: room) == nil {
+                return .init(.invalid, message: "Choose a music room, all rooms or the audio output.")
             }
             if let room = arguments["room"] as? String, room != "all", UUID(uuidString: room) == nil {
                 return .init(.invalid, message: "Use a room ID from the Lights Action app or all.")

@@ -650,7 +650,7 @@ struct MicLightRow: View {
                         Link("Get Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
                             .help("Open the Node.js download page in your browser.")
                     } else if !light.rooms.isEmpty {
-                        Picker("Room", selection: Binding(get: { light.selected }, set: { value in Task { await light.choose(value) } })) {
+                        Picker(light.shared ? "Voice room" : "Room", selection: Binding(get: { light.selected }, set: { value in Task { await light.choose(value) } })) {
                             Text("All eligible rooms").tag(MicLightAction.Target.all)
                             ForEach(light.rooms) { room in
                                 Text(room.name + (room.protected ? " · protected" : room.available ? "" : " · unavailable"))
@@ -666,6 +666,8 @@ struct MicLightRow: View {
                         }
                     }
                     if light.shared {
+                        Text("“Set mic light” uses the voice room. Add a room name to move just the microphone light. “Stop mic light” turns it off. Say “Start Lights Action music” followed by a room to move just the music lights.")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
                         Text("“Stop Lights Action” pauses all lighting. “Start Lights Action” resumes the same sources. Add “mic”, “Codex voice” or “music” to change just one. “AI voice” also means Codex replies.")
                             .font(.caption).fixedSize(horizontal: false, vertical: true)
                     }
