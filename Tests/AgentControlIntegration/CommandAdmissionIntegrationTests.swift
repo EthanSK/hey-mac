@@ -469,7 +469,10 @@ import XCTest
         let after = model.commandInventory(settingsRevision: "fixture")
         let row = try XCTUnwrap(after.rows.first { $0.id == MicLightAction.key })
         XCTAssertEqual(row.phrases.map(\.text), MicLightAction.switches.map(\.words))
-        XCTAssertEqual(Set(row.beforeAndAfterPhrases ?? []), Set(MicLightAction.session.map(\.words)))
+        let protected = MicLightAction.session.map(\.words) + ["mic light", "microphone light"].flatMap { name in
+            ["Set ", "Start ", "Stop "].map { $0 + name }
+        }
+        XCTAssertEqual(Set(row.beforeAndAfterPhrases ?? []), Set(protected))
         let forms = Set(row.phrases.map { $0.text.lowercased() })
         XCTAssertEqual(forms.count, row.phrases.count, "No duplicate spoken owners")
         for name in ["lights action", "mic light", "light cue"] {
@@ -521,6 +524,7 @@ import XCTest
             XCTAssertEqual(runs, match == nil ? [] : [MicLightAction.key], speech)
             let expected: [String?]
             switch match?.target {
+            case .micLight: expected = ["LightsMicOn"]
             case .pause: expected = ["LightsPause"]
             case .resume: expected = ["LightsResume"]
             case .source(.music, let on): expected = [on ? "LightsMusicOn" : "LightsMusicOff"]
