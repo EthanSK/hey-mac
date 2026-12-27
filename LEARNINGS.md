@@ -1,5 +1,9 @@
 # Hey Mac engineering notes
 
+## 27 December 2026 — Click the actual editor control in offscreen tests
+
+- In the hosted editor test the bottom scroll offset moved by 17 points after closing a sheet. A fixed click 16 points below the top of the form also missed Add argument. Both passed locally. Exercise scroll preservation away from the clamped bottom and click the measured SwiftUI button centre in window coordinates. Keep the real mouse events, draft growth, Keep editing, Discard, no-save and no-click-through checks. The geometry preference is debug-only.
+
 ## 25 December 2026 — Speaker checks and named app commands
 
 - A switch can start after an installer's idle check. Recheck the speaker owner at controlled Quit admission and on the main actor before detaching the recogniser. Exercise both spoken and control requests with the selector suspended. A later result cannot be used to justify interrupting an earlier switch.

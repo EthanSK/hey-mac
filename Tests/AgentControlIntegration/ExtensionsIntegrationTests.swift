@@ -52,11 +52,15 @@ import XCTest
         @Published var nested = false
         var saves = 0
         var backgroundClicks = 0
+        var addArgumentFrame: CGRect?
     }
     private struct TestEditor: View {
         @ObservedObject var controls: CloseControls
         var body: some View {
             CustomCommandEditor(command: nil, section: .notifications, save: { _ in controls.saves += 1 })
+                .onPreferenceChange(CustomCommandEditor.AddArgumentFrame.self) { [controls] frame in
+                    controls.addArgumentFrame = frame
+                }
                 .settingsSheet(isPresented: $controls.nested) {
                     AppOptionsDialog(title: "Nested settings", symbol: "gear") { Text("Details") }
                 }
@@ -111,7 +115,9 @@ import XCTest
             let outside = NSPoint(x: 10, y: frame.midY)
             let extent = try XCTUnwrap(box.documentView).bounds.height - box.contentView.bounds.height
             XCTAssertGreaterThan(extent, 0)
-            box.contentView.scroll(to: .init(x: 0, y: extent))
+            // Keep an interior offset. At the bottom AppKit can clamp by a
+            // scroller width when a sheet changes the available document size.
+            box.contentView.scroll(to: .init(x: 0, y: extent * 0.75))
             box.reflectScrolledClipView(box.contentView)
             try await settle()
             try capture(useButton ? "light" : "dark")
@@ -161,10 +167,16 @@ import XCTest
         let rect = form.convert(form.bounds, to: nil)
         let doc = try XCTUnwrap(form.documentView)
         let height = doc.bounds.height
-        form.contentView.scroll(to: .init(x: 0, y: height - form.contentView.bounds.height))
+        // Locate the real button after scrolling. A fixed point just inside
+        // the clip view hit empty space on the hosted Mac.
+        form.contentView.scroll(to: .init(x: 0, y: height - form.contentView.bounds.height * 1.4))
         form.reflectScrolledClipView(form.contentView)
         try await settle()
-        try clickInFixture(panel, at: .init(x: rect.minX + 88, y: rect.maxY - 16))
+        try capture("draft")
+        let button = root.convert(try XCTUnwrap(controls.addArgumentFrame), to: nil)
+        let target = NSPoint(x: button.midX, y: button.midY)
+        XCTAssertTrue(rect.contains(target), "Add argument must be visible at \(button) in \(rect)")
+        try clickInFixture(panel, at: target)
         try await settle()
         XCTAssertGreaterThan(doc.bounds.height, height, "Add argument should change the draft")
         func buttons(_ view: NSView) -> [NSButton] {

@@ -172,6 +172,16 @@ extension CustomScriptPhrases.Command {
 // One command's gear: its phrases first, then the script it runs. Done saves the whole draft and
 // stays off until it can run; Cancel always discards it. — Claude Opus 5.5
 struct CustomCommandEditor: View {
+#if DEBUG
+    // The offscreen editor test needs the real button frame across macOS
+    // scroller and font metrics. No geometry observer ships in the app.
+    struct AddArgumentFrame: PreferenceKey {
+        static let defaultValue: CGRect? = nil
+        static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+            value = nextValue() ?? value
+        }
+    }
+#endif
     @DismissSettings private var dismiss
     @State private var draft: CustomCommandDraft
     @State private var error: String?
@@ -516,6 +526,11 @@ struct CustomCommandEditor: View {
                 }
             }
             Button("Add argument", systemImage: "plus") { draft.arguments.append("") }.accessibilityIdentifier("customCommandAddArgument").help("Add a value given to the script.")
+#if DEBUG
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: AddArgumentFrame.self, value: proxy.frame(in: .global))
+                })
+#endif
         } header: {
             Text("Arguments")
         } footer: {
