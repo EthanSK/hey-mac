@@ -36,7 +36,37 @@ struct LumaBeatReport: Codable, Equatable {
     var appDuckingState, appDuckingReason, appDuckingApp: String?
     var appDuckingReductionDb, appDuckingDips: Int?
     var appDuckingApps: [OtherApp]?
-    var musicStatus, micRoom, musicRooms, savedMusicRooms, musicRoomOverride: String?
+    // Lights Action sends a single music room, “speaker” or “all” as text.
+    // Several checked rooms arrive as an array. Preserve both formats on
+    // readback so a mic command still works with several music rooms. — GPT-6.3 Astra
+    enum MusicRooms: Codable, Equatable {
+        case single(String), multiple([String])
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let scope = try? value.decode(String.self),
+               scope == "all" || scope == "speaker" || UUID(uuidString: scope) != nil {
+                self = .single(scope.lowercased())
+                return
+            }
+            let ids = try value.decode([String].self).map { $0.lowercased() }
+            guard !ids.isEmpty, Set(ids).count == ids.count,
+                  ids.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid music room selection")
+            }
+            self = ids.count == 1 ? .single(ids[0]) : .multiple(ids)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .single(let scope): try value.encode(scope)
+            case .multiple(let ids): try value.encode(ids)
+            }
+        }
+    }
+    var musicStatus, micRoom: String?
+    var musicRooms, savedMusicRooms, musicRoomOverride: MusicRooms?
     var commandPulseProtocol: Int?
     var commandPulseAvailable: Bool?
     var commandPulseReason: String?
@@ -89,10 +119,10 @@ struct LumaBeatReport: Codable, Equatable {
         if let wanted = request["appDucking"] as? Bool, report.appDucking != wanted { throw LumaBeatBridge.Failure.unconfirmed }
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let wanted = request["micRoom"] as? String, wanted.lowercased() != report.micRoom?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
-        if let wanted = request["musicRooms"] as? String, wanted.lowercased() != report.musicRooms?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
+        if let wanted = request["musicRooms"] as? String, report.musicRooms != .single(wanted.lowercased()) { throw LumaBeatBridge.Failure.unconfirmed }
         if let wanted = request["musicRoomOverride"] as? String {
-            guard report.savedMusicRooms != nil, report.musicRoomOverride?.lowercased() == wanted.lowercased(),
-                  report.musicRooms?.lowercased() == wanted.lowercased() else { throw LumaBeatBridge.Failure.unconfirmed }
+            guard report.savedMusicRooms != nil, report.musicRoomOverride == .single(wanted.lowercased()),
+                  report.musicRooms == .single(wanted.lowercased()) else { throw LumaBeatBridge.Failure.unconfirmed }
         }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }

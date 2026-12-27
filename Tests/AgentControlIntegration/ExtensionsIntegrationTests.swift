@@ -789,8 +789,19 @@ import XCTest
         let onOlderCompanion = await light.apply(music.target, requireMic: true)
         XCTAssertFalse(onOlderCompanion)
         XCTAssertTrue(app.writes.isEmpty)
+        let selected = [id, UUID().uuidString.lowercased()]
         app.state["savedMusicRooms"] = "speaker"
+        app.state["musicRooms"] = selected
+        app.state["musicRoomOverride"] = selected
         await bridge.send("rooms")
+        XCTAssertEqual(bridge.report?.musicRooms, .multiple(selected))
+        XCTAssertEqual(bridge.report?.musicRoomOverride, .multiple(selected))
+        let before = try XCTUnwrap(bridge.report)
+        let bytes = try JSONEncoder().encode(before)
+        XCTAssertEqual(try LumaBeatReport.read(bytes, request: [:]), before)
+        XCTAssertThrowsError(try LumaBeatReport.read(bytes, request: ["musicRoomOverride": id]))
+        app.state["savedMusicRooms"] = selected
+        app.state["musicRoomOverride"] = nil
         for (speech, fields) in [("set mic light kitchen", ["mic","micRoom"]),
                                  ("start lights action music kitchen", ["music","musicRoomOverride"]),
                                  ("stop mic light", ["mic"])] {
@@ -801,9 +812,9 @@ import XCTest
             XCTAssertEqual(app.state["room"] as? String, "all")
         }
         XCTAssertEqual(bridge.report?.micRoom, id)
-        XCTAssertEqual(bridge.report?.musicRooms, id)
-        XCTAssertEqual(bridge.report?.savedMusicRooms, "speaker")
-        XCTAssertEqual(bridge.report?.musicRoomOverride, id)
+        XCTAssertEqual(bridge.report?.musicRooms, .single(id))
+        XCTAssertEqual(bridge.report?.savedMusicRooms, .multiple(selected))
+        XCTAssertEqual(bridge.report?.musicRoomOverride, .single(id))
         XCTAssertEqual(bridge.report?.music, true)
         XCTAssertEqual(bridge.report?.mic, false)
         XCTAssertEqual(bridge.report?.replies, false)
