@@ -626,6 +626,7 @@ import XCTest
             } else if request["op"] as? String == "set" {
                 if let error { throw error }
                 for (key, value) in request where key != "op" { state[key] = value }
+                if let room = request["musicRoomOverride"] { state["musicRooms"] = room }
                 state["active"] = ["mic","music","replies"].contains { state[$0] as? Bool == true }
             } else if override { state["mic"] = false }
             var response = state
@@ -784,8 +785,14 @@ import XCTest
         app.state["musicRooms"] = "speaker"
         app.state["musicStatus"] = "dark"
         await bridge.send("rooms")
+        let music = try XCTUnwrap(light.actions.first { $0.words.lowercased() == "start lights action music kitchen" })
+        let onOlderCompanion = await light.apply(music.target, requireMic: true)
+        XCTAssertFalse(onOlderCompanion)
+        XCTAssertTrue(app.writes.isEmpty)
+        app.state["savedMusicRooms"] = "speaker"
+        await bridge.send("rooms")
         for (speech, fields) in [("set mic light kitchen", ["mic","micRoom"]),
-                                 ("start lights action music kitchen", ["music","musicRooms"]),
+                                 ("start lights action music kitchen", ["music","musicRoomOverride"]),
                                  ("stop mic light", ["mic"])] {
             let command = try XCTUnwrap(light.actions.first { $0.words.lowercased() == speech })
             let success = await light.apply(command.target, requireMic: true)
@@ -795,6 +802,8 @@ import XCTest
         }
         XCTAssertEqual(bridge.report?.micRoom, id)
         XCTAssertEqual(bridge.report?.musicRooms, id)
+        XCTAssertEqual(bridge.report?.savedMusicRooms, "speaker")
+        XCTAssertEqual(bridge.report?.musicRoomOverride, id)
         XCTAssertEqual(bridge.report?.music, true)
         XCTAssertEqual(bridge.report?.mic, false)
         XCTAssertEqual(bridge.report?.replies, false)

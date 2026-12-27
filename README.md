@@ -315,7 +315,7 @@ Choose one room or all eligible rooms, start listening and turn on Microphone li
 With the standalone app running, **Stop Lights Action** pauses all its lighting. **Start Lights Action** resumes the same sources. You can also say **Pause Lights Action**, **Lights Action pause**, **Resume Lights Action** or **Lights Action resume**. With sentence timing on, pause before and after a whole-app command. To change one source, say **Start** or **Stop** followed by the app name and the source. **Mute** also turns off that source.
 
 - **Set mic light** starts the microphone light in the voice room. Say **Set mic light kitchen** or **Set mic light in the bedroom** to move just that light. **Stop mic light** stops only the microphone light.
-- **Start Lights Action music kitchen** starts music lighting in the kitchen without changing playback or moving the audio. Use a room from Lights Action. Choose **Follow audio output** in Lights Action to follow your speaker again.
+- **Start Lights Action music kitchen** starts music lighting in the kitchen without changing playback or moving the audio. Choose a room from Lights Action 1.37 or later. When you switch Music off, your saved room setting returns.
 - **Start Lights Action mic** follows your microphone. You can also say **microphone**.
 - **Stop Lights Action Codex voice** turns off lighting for spoken replies. You can also say **AI voice**, **Codex**, **voice** or **speaker**.
 - **Start Lights Action music** follows the music apps you chose. You can also say **Spotify**.

@@ -36,7 +36,7 @@ struct LumaBeatReport: Codable, Equatable {
     var appDuckingState, appDuckingReason, appDuckingApp: String?
     var appDuckingReductionDb, appDuckingDips: Int?
     var appDuckingApps: [OtherApp]?
-    var musicStatus, micRoom, musicRooms: String?
+    var musicStatus, micRoom, musicRooms, savedMusicRooms, musicRoomOverride: String?
     var commandPulseProtocol: Int?
     var commandPulseAvailable: Bool?
     var commandPulseReason: String?
@@ -90,6 +90,10 @@ struct LumaBeatReport: Codable, Equatable {
         if let room = request["room"] as? String, room.lowercased() != report.room.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let wanted = request["micRoom"] as? String, wanted.lowercased() != report.micRoom?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
         if let wanted = request["musicRooms"] as? String, wanted.lowercased() != report.musicRooms?.lowercased() { throw LumaBeatBridge.Failure.unconfirmed }
+        if let wanted = request["musicRoomOverride"] as? String {
+            guard report.savedMusicRooms != nil, report.musicRoomOverride?.lowercased() == wanted.lowercased(),
+                  report.musicRooms?.lowercased() == wanted.lowercased() else { throw LumaBeatBridge.Failure.unconfirmed }
+        }
         if let lead = request["leadMs"] as? Int, lead != report.leadMs { throw LumaBeatBridge.Failure.unconfirmed }
         if request["op"] as? String == "stop", report.active { throw LumaBeatBridge.Failure.unconfirmed }
         return report
@@ -485,11 +489,17 @@ struct LumaBeatReport: Codable, Equatable {
                       currentReport?.supportsDucking == true else {
                     return .init(.invalid, message: "Check Spotify volume in Lights Action first.")
                 }
-            } else if arguments.isEmpty || !Set(arguments.keys).isSubset(of: ["music","mic","replies","room","micRoom","musicRooms","leadMs"]) {
+            } else if arguments.isEmpty || !Set(arguments.keys).isSubset(of: ["music","mic","replies","room","micRoom","musicRooms","musicRoomOverride","leadMs"]) {
                 return .init(.invalid, message: "Choose a setting for the Lights Action app.")
             }
             if let room = arguments["micRoom"] as? String, room != "voice", UUID(uuidString: room) == nil {
                 return .init(.invalid, message: "Choose a microphone room or use the voice room.")
+            }
+            if let room = arguments["musicRoomOverride"] as? String {
+                guard UUID(uuidString: room) != nil, Set(arguments.keys).isSubset(of: ["music","musicRoomOverride"]),
+                      arguments["music"] as? Bool != false else {
+                    return .init(.invalid, message: "Choose a temporary music room when starting Music.")
+                }
             }
             if let room = arguments["musicRooms"] as? String, !["speaker","all"].contains(room), UUID(uuidString: room) == nil {
                 return .init(.invalid, message: "Choose a music room, all rooms or the audio output.")

@@ -749,7 +749,10 @@ struct MicLightHelper {
         case .micLight(let room):
             fields = ["mic": true, "micRoom": room?.uuidString.lowercased() ?? "voice"]
         case .musicLights(let room):
-            fields = ["music": true, "musicRooms": room.uuidString.lowercased()]
+            // “Start Lights Action music kitchen” lasts until Music stops.
+            // Never replace the saved output choice on an older companion. — GPT-6.3 Astra
+            guard report.savedMusicRooms != nil else { return .notSent("Update Lights Action to choose a temporary music room.") }
+            fields = ["music": true, "musicRoomOverride": room.uuidString.lowercased()]
         default: break
         }
         if !fields.isEmpty {

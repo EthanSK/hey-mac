@@ -120,7 +120,7 @@ import Foundation
             }
         }
         operations["lumaBeat.set"] = Operation(kind: "action", fields: [:], optionalFields: [
-            "music": .bool, "replies": .bool, "mic": .bool, "room": .text, "micRoom": .text, "musicRooms": .text, "leadMs": .integer(LumaBeatReport.lagRange),
+            "music": .bool, "replies": .bool, "mic": .bool, "room": .text, "micRoom": .text, "musicRooms": .text, "musicRoomOverride": .text, "leadMs": .integer(LumaBeatReport.lagRange),
             "spotifyDucking": .bool
         ]) { [model] request in
             if let value = request.arguments["spotifyDucking"] as? Bool {
