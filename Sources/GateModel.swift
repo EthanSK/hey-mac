@@ -2870,7 +2870,11 @@ private extension SpokenCommandJournal.Phase {
             }
             let phase: SpokenCommandJournal.Phase = [.recording, .idle, .stopped].contains(outcome) ? .confirmed
                 : [.starting, .stopping].contains(outcome) ? .submitted : sent ? .unknown : .failedBeforeDispatch
-            self.finishCommand(receipt, phase, detail: outcome.message)
+            let hint = slot == .stopAgentFlowPhrase ? nil : AgentFlowRecording.startNotice(outcome, dependency: client.dependency)
+            if self.enabled && self.detectionRunning && self.commandAvailability.isEnabled(slot) {
+                self.explainBlockedStart(hint, receipt: receipt)
+            }
+            self.finishCommand(receipt, phase, detail: hint ?? outcome.message)
         }
     }
     private func cancelAgentFlowRecording() {
@@ -3394,6 +3398,19 @@ private extension SpokenCommandJournal.Phase {
     // Browser video control through Agent Flow Bridge. Independent of Codex Voice.
     let videoBridge: VideoBridge
     private let showRewind: (String) -> Void
+    private let blockedStart = RewindPulse()
+
+    // Last Command owns history. A current, refused start also needs a visible
+    // explanation when the settings window is closed. Never replay an action.
+    private func explainBlockedStart(_ message: String?, receipt: UUID?) {
+#if DEBUG
+        guard commandFixtureIsolation == nil else { return }
+#endif
+        guard let message, !message.isEmpty, !quitting, !Task.isCancelled,
+              readDesktopState() == .interactive else { return }
+        if let receipt, (repetitions.root(for: receipt) ?? receipt) != latestCommandID { return }
+        blockedStart.showBlocked(message)
+    }
     @Published private(set) var videoCommandStatus: String?
     private var videoCommandRevision = 0
     private var videoPhraseDetectors = VideoPhraseDetectors()
@@ -3623,6 +3640,9 @@ private extension SpokenCommandJournal.Phase {
         switch failure {
         case is ChatAudioRefusal, BridgeError.unidentifiedVoiceCall: notSent = true
         default: notSent = false
+        }
+        if notSent && command == PhraseSlot.wakePhrase.settingsTitle && (receipt != nil || previous == latestCommandID) {
+            explainBlockedStart(reason, receipt: receipt)
         }
         if let receipt {
             finishCommand(receipt, notSent ? .failedBeforeDispatch : .unknown,
@@ -5133,6 +5153,9 @@ private extension SpokenCommandJournal.Phase {
                 case "ignored", "not-resolved", "verify-failed": phase = .failedBeforeDispatch
                 default: phase = .unknown
                 }
+                if ["open-failed", "activate-failed", "verify-failed"].contains(result.diagnostic) {
+                    self.explainBlockedStart(result.message, receipt: id)
+                }
                 self.finishCommand(id, phase, detail: result.message)
                 Diagnostics.shared.record("desktop.app", numbers: ["duration_ms": (Diagnostics.now - dispatchedAt) * 1000],
                     info: ["kind": candidate.kind.rawValue, "bare": String(candidate.bare), "outcome": result.diagnostic])
@@ -5142,6 +5165,7 @@ private extension SpokenCommandJournal.Phase {
         }
     }
     private func cancelAppCommands() {
+        blockedStart.hide()
         for (_, id) in pendingAppCommands { finishCommand(id, .failedBeforeDispatch) }
         pendingAppCommands.removeAll()
         desktopCommandGeneration = UUID()

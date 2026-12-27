@@ -28,16 +28,19 @@ import SwiftUI
 
     struct Badge: View {
         let message: String
+        var blocked = false
         var body: some View {
             HStack(spacing: 11) {
-                Image(systemName: "backward.fill")
+                Image(systemName: blocked ? "exclamationmark.circle" : "backward.fill")
                     .font(.system(size: 16, weight: .bold))
                     .frame(width: 33, height: 33)
                     .background(LinearGradient(colors: [Color(red: 0.27, green: 0.60, blue: 1),
                         Color(red: 0.19, green: 0.27, blue: 0.96)], startPoint: .topLeading, endPoint: .bottomTrailing),
                         in: Circle())
                     .accessibilityHidden(true)
-                Text(message).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(message).lineLimit(blocked ? 4 : 1).multilineTextAlignment(.leading).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .frame(maxWidth: blocked ? 410 : nil, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(.white)
             .padding(.leading, 11).padding(.trailing, 20).padding(.vertical, 10)
@@ -61,6 +64,20 @@ import SwiftUI
                width: size.width, height: size.height).integral
     }
 
+    private var lastBlocked: TimeInterval?
+    func showBlocked(_ message: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - (lastBlocked ?? -5) >= 5, let screen = NSScreen.main else { return }
+        lastBlocked = now
+        show(message, in: screen.visibleFrame, reduced: true, blocked: true) { $0.orderFrontRegardless() }
+    }
+
+    func hide() {
+        dismissal?.cancel()
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
     func show(_ message: String) {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         show(message, in: screen.visibleFrame, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
@@ -68,11 +85,11 @@ import SwiftUI
         }
     }
 
-    func show(_ message: String, in screen: NSRect, reduced: Bool, present: (Panel) -> Void) {
+    func show(_ message: String, in screen: NSRect, reduced: Bool, blocked: Bool = false, present: (Panel) -> Void) {
         let panel = self.panel ?? Panel()
         self.panel = panel
         dismissal?.cancel()
-        let view = NSHostingView(rootView: Badge(message: message))
+        let view = NSHostingView(rootView: Badge(message: message, blocked: blocked))
         let frame = Self.frame(for: view.fittingSize, in: screen)
         panel.contentView = view
         panel.setFrame(frame, display: true)
@@ -81,7 +98,7 @@ import SwiftUI
         if !reduced { Self.fade(panel, to: 1, duration: 0.09) }
         dismissal = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(1100))
+                try await Task.sleep(for: .milliseconds(blocked ? 4000 : 1100))
                 if !reduced {
                     Self.fade(panel, to: 0, duration: 0.18)
                     try await Task.sleep(for: .milliseconds(190))

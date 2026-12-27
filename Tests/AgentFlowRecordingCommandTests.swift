@@ -67,6 +67,14 @@ import Foundation
     @MainActor static func main() async {
         var n = 0
         func check(_ value: Bool, _ text: String) { n += 1; precondition(value, text) }
+        for quiet in [AgentFlowRecording.Outcome.recording, .starting, .superseded, .expired] {
+            check(AgentFlowRecording.startNotice(quiet, dependency: .available) == nil, "quiet start or stale request")
+        }
+        check(AgentFlowRecording.startNotice(.unavailable, dependency: .available)?.contains("update") == false, "no invented update")
+        check(AgentFlowRecording.startNotice(.unavailable, dependency: .missing)?.contains("Install") == true, "missing app")
+        check(AgentFlowRecording.startNotice(.unavailable, dependency: .updateRequired)?.contains("Update") == true, "known incompatibility")
+        check(AgentFlowRecording.startNotice(.uncertain, dependency: .available)?.contains("confirmed") == true, "unknown is not refusal")
+
         for recipient in [AgentFlowRecording.Recipient.current, .new] {
             for mode in ["supported", "old", "absent", "boolean", "busy", "stopping", "uncertain", "replaced"] {
                 let provider = Fixture()

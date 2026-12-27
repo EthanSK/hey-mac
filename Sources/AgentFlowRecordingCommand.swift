@@ -27,11 +27,25 @@ import CoreFoundation
             case .stopped: return "Agent Flow stopped recording."
             case .idle: return "Agent Flow isn’t recording."
             case .stopUnavailable: return "Couldn’t confirm Stop support. Check that Agent Flow is running and up to date."
-            case .unavailable: return "Agent Flow recording is unavailable. Install or update Agent Flow."
+            case .unavailable: return "Agent Flow recording is unavailable. Check Agent Flow and try again."
             case .expired: return "The recording request expired."
             case .failed: return "Agent Flow declined the recording request."
             case .uncertain: return "Sent the recording request. Recording couldn’t be confirmed."
             }
+        }
+    }
+    // A missing status reply does not imply an old version or an update.
+    static func startNotice(_ outcome: Outcome, dependency: Dependency) -> String? {
+        switch outcome {
+        case .unavailable:
+            switch dependency {
+            case .missing: return "Install Agent Flow to start recording."
+            case .updateRequired: return "Update Agent Flow to start recording by voice."
+            case .available: return outcome.message
+            }
+        case .busy, .sendUnavailable, .uncertain: return outcome.message
+        case .failed: return "Agent Flow declined the request. Check Agent Flow before trying again."
+        case .superseded, .expired, .idle, .stopped, .stopping, .stopUnavailable, .recording, .starting: return nil
         }
     }
     enum Dependency: Equatable { case missing, updateRequired, available }

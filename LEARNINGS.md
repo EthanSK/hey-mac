@@ -1441,3 +1441,6 @@ Use the same quiet-only rotation policy for the local providers. Continuous soun
 The signed Lights Action report has two independent capabilities. Hue availability and lighting updates do not determine audio availability. Check the optional Spotify setting on the current process, write only that switch and verify it with fresh status. The setting is distinct from the measured reduction. A timed-out write gets a readback, never a second write.
 
 The Spotify settings view also appears inside the command gear. Its offscreen fixtures render both presentations. The isolated player fixture covers restoration before handoff, a manual change during the call, a failed restore, a companion that starts mid-call, and old or disconnected versions. Keep native call observation and real player writes out of these tests.
+
+### 2026-12-27 — Blocked starts
+A spoken Agent Flow request can fail its dependency check, launch, or live status request. Only the dependency check establishes that an installation or update is needed. Keep feedback at the current interactive command owner, alongside Last Command. A timed-out write stays unconfirmed and must not be replayed.
