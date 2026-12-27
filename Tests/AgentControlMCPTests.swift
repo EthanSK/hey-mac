@@ -71,7 +71,9 @@ import Foundation
         check(instructions.utf8.count < 4096, "Startup instructions stay short enough to inject")
         check(!instructions.contains("mcp-instructions") && !HChatAgentGuide.fullText(guide).contains("mcp-instructions:start"), "Markers are not shipped text")
         check(HChatAgentGuide.fullText(guide).contains(instructions), "The full guide contains the startup instructions")
-        let lowered = guide.lowercased()
+        // Only the exact public Soundpost setup link carries the publisher's handle.
+        // Keep scanning the visible label, other links, and the rest of the guide.
+        let lowered = guide.replacingOccurrences(of: "](https://ethansk.github.io/soundpost/)", with: "]").lowercased()
         // Public and safe: no personal paths, people, devices or identifiers, and no spoken trigger.
         for forbidden in ["/users/", "ethan", "scarlett", "scarlet ", "epos", "macbook", "bluetoothuid", "00-16-94", "@gmail", "token=",
                           "hello chat", "hey chat", "bye chat", "goodbye chat", "end chat", "start chat", "hellochat", ".codex", "skill"] {
