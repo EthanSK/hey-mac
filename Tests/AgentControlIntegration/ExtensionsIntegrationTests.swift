@@ -1153,11 +1153,17 @@ import XCTest
         let stale = await light.apply(.all, requireMic:true)
         XCTAssertFalse(stale)
         XCTAssertEqual(app.writes.count,1)
-        // Stopping the mic removes its room commands. The running companion
-        // still owns the explicit source switches, including “Mod Mic mic on”.
+        // Stopping the mic removes room-only commands. Explicit starts like
+        // “Set mic light Study” still belong to Lights Action. Never offer a
+        // shortcut for a protected room. Found and fixed by GPT-6.3 Astra.
         XCTAssertNil(light.owner(for: .room(good.id)))
         XCTAssertNil(light.owner(for: .all))
-        XCTAssertEqual(light.actions, MicLightAction.switches)
+        let starts = MicLightAction.roomShortcuts([good])
+        XCTAssertEqual(light.actions, MicLightAction.switches + starts)
+        XCTAssertTrue(starts.contains { $0.words == "Set mic light Study" && $0.target == .micLight(good.id) })
+        XCTAssertTrue(starts.contains { $0.words == "Start music lights Study" && $0.target == .musicLights(good.id) })
+        XCTAssertTrue(starts.allSatisfy { $0.target.isMicStart || $0.target.isMusicStart })
+        XCTAssertEqual(light.owner(for: .micLight(good.id)), light.owner(for: .source(.mic, true)))
         XCTAssertNotNil(light.owner(for: .source(.mic, true)))
         await bridge.change("mic",to:true)?.value
         XCTAssertNotNil(bridge.errors["mic"])
