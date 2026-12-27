@@ -2173,6 +2173,7 @@ struct SharedAudioSettings: View {
             Text("Spotify").fontWeight(.medium)
             SpotifyVolumeSettings(model: model)
             Link("Soundpost setup and app permissions", destination: URL(string: "https://ethansk.github.io/soundpost/")!)
+                .help("Open the Soundpost guide to set up Spotify controls and check app permissions.")
         }
     }
 }
