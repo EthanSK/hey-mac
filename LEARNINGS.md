@@ -1,5 +1,12 @@
 # Hey Mac engineering notes
 
+## Focused reply checks
+
+Self-improved — 2026-12-28. The [reply integration tests](Tests/AgentControlIntegration/NotificationReplyIntegrationTests.swift) and outline checks gave feedback in under a minute on an incremental build while the broader suite was still running unrelated command cases after ten minutes.
+
+- Reuse the same scratch build for `swift build --build-tests` and `swift test --skip-build --filter 'NotificationReplyIntegrationTests|VoiceMotionTests.testReply|BrandIdentityIntegrationTests'`. Rebuild after edits. Use the marked, disposable local profile and both home variables from [the control test script](scripts/test-control-integration.sh). Run XCTest suites one at a time and verify that the expected methods actually ran.
+- For motion, point `HCHAT_COMMAND_SETTINGS_CAPTURE_DIR` at an empty scratch directory with an `orbit-frames` marker. [The outline test](Tests/AgentControlIntegration/VoiceMotionTests.swift) then exports both appearances offscreen. Check clockwise movement while composing, a smooth faster reversal while sending and a still text area. This needs no live notification or microphone.
+
 ## 28 December 2026 — Accept Reply over a notification's own speech
 
 - Speech runs straight into an interrupting Reply, so the usual pause before a command is missing. Test Reply with no gap, and with its native final arriving after the speech ends.
