@@ -60,7 +60,7 @@ import XCTest
             }
             .settingsSheet(isPresented: $controls.listening) { ListeningSettings(model: model) }
             .modifier(SettingsPalette())
-            .modifier(HChatHeaderBar(title: "Hey Mac"))
+            .modifier(HChatHeaderBar())
         }
     }
 
@@ -115,12 +115,15 @@ import XCTest
     func testPaletteContainmentAcrossSizesAndNestedEditors() async throws {
         let model = try fixture(), controls = Controls()
         let window = SettingsDragPanel(contentRect: NSRect(x: -20000, y: -20000, width: 474, height: 630),
-                         styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+                         styleMask: [.titled, .closable, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let root = NSHostingView(rootView: Palette(model: model, controls: controls))
-        root.sizingOptions = []
-        window.contentView = root
+        let controller = NSHostingController(rootView: Palette(model: model, controls: controls))
+        controller.sizingOptions = []
+        window.toolbarStyle = .unifiedCompact
+        window.contentViewController = controller
+        window.title = AppVersion.windowTitle
+        let root = controller.view
         window.orderBack(nil)
         func scrolls(_ view: NSView) -> [NSScrollView] {
             [view as? NSScrollView].compactMap { $0 } + view.subviews.flatMap(scrolls)
@@ -149,17 +152,16 @@ import XCTest
                 XCTAssertNil(window.attachedSheet)
                 XCTAssertTrue(window.isMovable)
                 let original = window.frame.origin
-                let before = window.drags
-                let location = NSPoint(x: 115, y: size.height - 21)
-                let hit = try XCTUnwrap(root.hitTest(root.superview!.convert(location, from: nil)))
-                XCTAssertTrue(hit is HChatWindowDragArea.Area, "Header hit \(type(of: hit)), size \(size)")
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
-                    location: location, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                if let drag = hit as? HChatWindowDragArea.Area { drag.mouseDown(with: event) }
+                // The open editor must leave the real title bar outside its scroll view.
+                XCTAssertTrue(try XCTUnwrap(window.toolbar).isVisible)
+                let chrome = try XCTUnwrap(root.superview)
+                let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+                let location = NSPoint(x: 115, y: close.convert(close.bounds, to: nil).midY)
+                let hit = try XCTUnwrap(chrome.hitTest(chrome.convert(location, from: nil)))
+                XCTAssertFalse(hit === root || hit.isDescendant(of: root))
+                XCTAssertGreaterThan(location.y, box.convert(box.bounds, to: nil).maxY)
+                window.setFrameOrigin(NSPoint(x: original.x - 40, y: original.y - 20))
                 try await settle()
-                XCTAssertEqual(window.drags, before + 1, "The header must request a drag in the original window")
                 XCTAssertEqual(window.frame.minX, original.x - 40, accuracy: 1)
                 XCTAssertEqual(box.convert(box.bounds, to: root).minX, frame.minX, accuracy: 1)
                 try capture(group + "-\(Int(size.width))")

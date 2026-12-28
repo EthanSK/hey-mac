@@ -1,5 +1,10 @@
 # Hey Mac engineering notes
 
+## 28 December 2026 — Native title bars and Magic Wand dragging
+
+- Home and Settings used a hidden drag view over scrollable content. A mouse could invoke it, but the Wand could hit the underlying scroll area. Keep the macOS title and empty toolbar space native. Put actual controls in toolbar items.
+- Test with an NSHostingController so AppKit installs the toolbar. Check title and blank-space hits outside the content, plus the waveform, gear and traffic lights at minimum width and after resizing. A changing SwiftUI frame can draw beyond its original toolbar slot.
+
 ## 27 December 2026 — Test both scroll bar styles and pace microphone fixtures
 
 - Reproduced the hosted Light commands width failure by setting the offscreen scroll view to legacy. Its AppKit viewport was 17 points narrower than the SwiftUI dialog. Measure the actual viewport, check both styles, and inspect the rightmost button as well as document width. The grid could still clip Remove even when the document fit.

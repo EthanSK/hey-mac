@@ -13,22 +13,25 @@ import XCTest
         for dark in [false, true] {
             for settings in [false, true] {
                 let window = NSWindow(contentRect: .init(x: -20000, y: -20000, width: 565, height: 480),
-                                      styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                                      styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                       backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 defer { window.close() }
-                window.titleVisibility = .hidden
-                window.titlebarAppearsTransparent = true
+                window.toolbarStyle = .unifiedCompact
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 // Use a full version label even when the XCTest host has a shorter version.
-                let title = settings ? AppVersion.settingsTitle : "Hey Mac · 1.11.109 (build 1390)"
-                let root = Color.clear.modifier(HChatHeaderBar(title: title, settings: settings ? nil : {}))
-                    .ignoresSafeArea(.container, edges: .top)
-                let host = NSHostingView(rootView: root)
-                window.contentView = host
+                let title = settings ? AppVersion.settingsTitle : AppVersion.windowTitle(version: "1.11.149", build: "1435")
+                var settingsClicks = 0
+                let controller = NSHostingController(rootView: ScrollView {
+                    Text("Commands").frame(height: 1200)
+                }.modifier(HChatHeaderBar(settings: settings ? nil : { settingsClicks += 1 })))
+                controller.sizingOptions = []
+                window.contentViewController = controller
+                window.title = title
+                let host = controller.view
                 let frame = try XCTUnwrap(host.superview)
-                func waveform(in view: NSView) -> NSView? {
-                    if view is WaveformButton.Target { return view }
+                func waveform(in view: NSView) -> WaveformButton.Target? {
+                    if let button = view as? WaveformButton.Target { return button }
                     for child in view.subviews {
                         if let button = waveform(in: child) { return button }
                     }
@@ -42,22 +45,35 @@ import XCTest
                     }
                     XCTAssertFalse(window.isVisible)
                     XCTAssertEqual(window.frame.width, width, accuracy: 0.5)
-                    let wave = try XCTUnwrap(waveform(in: host))
+                    let wave = try XCTUnwrap(waveform(in: frame))
                     let waveFrame = wave.convert(wave.bounds, to: nil)
                     func hit(_ rect: NSRect) -> NSView? {
                         frame.hitTest(frame.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil))
                     }
                     XCTAssertTrue(hit(waveFrame) === wave)
                     XCTAssertGreaterThanOrEqual(waveFrame.width, 30)
-                    let heading = NSRect(x: 110, y: waveFrame.midY - 1, width: 2, height: 2)
-                    XCTAssertTrue(hit(heading) is HChatWindowDragArea.Area)
-                    if !settings {
-                        let gear = NSRect(x: width - 29, y: waveFrame.midY - 1, width: 2, height: 2)
-                        let target = try XCTUnwrap(hit(gear))
-                        XCTAssertTrue(target === host || target.isDescendant(of: host))
-                        XCTAssertFalse(target is HChatWindowDragArea.Area)
+                    // The title and blank strip must belong to the native window chrome.
+                    // A custom mouse handler above the form can mask a scroll hit from the Wand.
+                    let toolbar = try XCTUnwrap(window.toolbar)
+                    XCTAssertTrue(toolbar.isVisible)
+                    XCTAssertEqual(window.titleVisibility, .visible)
+                    XCTAssertEqual(window.title, title)
+                    XCTAssertTrue(window.isMovable)
+                    XCTAssertGreaterThan(waveFrame.minY, window.contentLayoutRect.maxY - 1)
+                    for x: CGFloat in [110, waveFrame.minX - 12] {
+                        let target = try XCTUnwrap(hit(NSRect(x: x, y: waveFrame.midY - 1, width: 2, height: 2)))
+                        XCTAssertFalse(target === host || target.isDescendant(of: host))
+                        XCTAssertFalse(target is NSButton)
                     }
-                    XCTAssertTrue(window.titlebarAppearsTransparent)
+                    wave.performClick(nil)
+                    if !settings {
+                        let gear = try XCTUnwrap(toolbar.visibleItems?.last)
+                        let button = try XCTUnwrap(gear.view)
+                        let rect = button.convert(button.bounds, to: nil)
+                        XCTAssertGreaterThan(rect.midX, waveFrame.maxX)
+                        XCTAssertNotNil(hit(rect))
+                        XCTAssertEqual(settingsClicks, 0)
+                    }
                     for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                         let button = try XCTUnwrap(window.standardWindowButton(kind))
                         let rect = button.convert(button.bounds, to: nil)
@@ -153,11 +169,6 @@ import XCTest
                         try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide * x / Int(width),
                             y: bitmap.pixelsHigh * y / Int(height))?.usingColorSpace(.sRGB))
                     }
-                    if id.hasPrefix("title-") {
-                        let corner = try sample(12, 12), title = try sample(71, 12)
-                        XCTAssertEqual(corner.greenComponent, title.greenComponent, accuracy: 0.02)
-                        XCTAssertTrue(dark ? corner.greenComponent < 0.15 : corner.greenComponent > 0.96)
-                    }
                     if ["home", "settings", "legend", "reply", "command", "compact"].contains(id) {
                         // The reply text starts at x=12 and can occupy the old sample under a different font or scale.
                         let edge = try sample(id == "reply" ? 9 : 16, Int(height) / 4)
@@ -243,10 +254,10 @@ import XCTest
             try await render(VoiceMargin(trailing: false).background(.white), "margin", 48, 540)
             try await render(HChatBackdrop(), "backdrop", 300, 400)
             try await render(VoiceWave().background(.white), "wave", 460, 100)
-            let header = HChatWindowHeader(title: AppVersion.windowTitle, settings: { XCTFail("Display only") })
-            try await render(header, "title-small", 380, 42)
-            try await render(header, "title-wide", 720, 42)
-            try await render(HChatWindowHeader(title: AppVersion.settingsTitle), "title-settings", 560, 42)
+            // The native title, version and gear are rendered by the full-window test above.
+            for width: CGFloat in [46, 124, 162] {
+                try await render(HChatToolbarWave(), "toolbar-wave-\(Int(width))", width, 26)
+            }
             try await render(VStack(spacing: 10) {
                 ForEach([1.0, 1.3, 1.8], id: \.self) { zoom in
                     CommandSettingsButton(title: "Play video") { XCTFail("Display only") }
@@ -296,7 +307,7 @@ import XCTest
             }.hchatForm()
             try await render(transcription, "speech", 474, 260)
             try await render(VStack(spacing: 0) {
-                HChatWindowHeader(title: "Hey Mac", settings: { XCTFail("Display only") })
+                HChatToolbarWave().frame(width: 124)
                 transcription
             }, "overview", 474, 380)
             try await render(Form { MacCommands(model: model) }.hchatForm(),

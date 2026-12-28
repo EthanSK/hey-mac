@@ -593,12 +593,12 @@ import Darwin
 
 // One bundle-backed version for the header and Settings; no separate UI value.
 enum AppVersion {
-    static var windowTitle: String { "Hey Mac · \(display)" }
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    static var windowTitle: String { windowTitle(version: version, build: build) }
+    static func windowTitle(version: String, build: String) -> String { "Hey Mac · \(version) (\(build))" }
     static let settingsTitle = "Hey Mac Settings"
-    static var display: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        return "\(info["CFBundleShortVersionString"] as? String ?? "?") (build \(info["CFBundleVersion"] as? String ?? "?"))"
-    }
+    static var display: String { "\(version) (build \(build))" }
 }
 
 struct HelloChatApp: App {
@@ -651,7 +651,7 @@ struct HelloChatApp: App {
                 }
         }
         .defaultSize(width: 474, height: 630)
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unifiedCompact)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
@@ -694,14 +694,13 @@ struct HelloChatApp: App {
         Window(AppVersion.settingsTitle, id: "settings") {
             SettingsView(model: model, zoom: zoom, updater: updater)
                 .modifier(SettingsPalette())
-                .modifier(HChatHeaderBar(title: AppVersion.settingsTitle))
+                .modifier(HChatHeaderBar())
                 .modifier(SettingsArtwork(motion: model.artwork))
-                .ignoresSafeArea(.container, edges: .top)
                 .modifier(HControlWindow(control: agentControl))
                 .background(InitialWindowPlacement())
         }
         .defaultSize(width: 560, height: 660)
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unifiedCompact)
         .windowResizability(.contentMinSize)
         MenuBarExtra {
             MenuView(model: model).modifier(HControlWindow(control: agentControl))
@@ -1165,9 +1164,8 @@ struct MainView: View {
         .frame(minWidth: 380, minHeight: 380)
         .modifier(CommandSettingsHost(model: model, origin: .home))
         .modifier(SettingsPalette())
-        .modifier(HChatHeaderBar(title: AppVersion.windowTitle, settings: openAppSettings))
+        .modifier(HChatHeaderBar(settings: openAppSettings))
         .environment(\.hchatMotion, homeRenderingVisible ? model.artwork : nil)
-        .ignoresSafeArea(.container, edges: .top)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions(); model.refreshVideoBridge() // A status check only; no playback change.
             Task { await model.speechModels.checkInstalledAppleSpeech() }
