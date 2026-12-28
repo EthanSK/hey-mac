@@ -51,8 +51,199 @@ import Foundation
         }
     }
 
+    // Ethan: "they should start listening before like while you're speaking … I was like reply
+    // please and it didn't". Reply before and over this notification's own speech. — Claude Opus 5.6
+    static let readout = "The build passed and the new panel is ready to try"
+    static func early(_ text: String = NotificationReplyCoreTests.readout, start: Double? = 10, commands: NotificationReplyCore.Commands = .init()) -> NotificationReplyCore {
+        var core = NotificationReplyCore(at: 0, commands: commands, manualFinish: true, stopSpeaking: true)
+        check(core.allowEarlyReply(announcement: text), "A negotiated client can allow Reply over its own speech")
+        if let start { core.audioStarted(at: start) }
+        return core
+    }
+    static func earlyReplies() {
+        // Before audio: the speaker's later facts cannot undo or cancel an accepted reply.
+        var core = early(start: nil)
+        check(core.canSayReplyEarly && core.phase == .preparing, "Reply is offered while the speech is prepared")
+        core.observe(recognition("Reply please", times: [1, 1.2]), now: 1.4)
+        check(core.phase == .composing && core.replyStartedEarly && core.acceptedCount == 1, "Reply works before the speech starts")
+        check(core.draftText == "please", "Words in the same update stay in the reply")
+        core.audioStarted(at: 1.5)
+        check(core.phase == .composing, "A late audio start cannot reopen the announcement")
+        core.audioEnded(at: 1.6, completed: false, now: 1.6)
+        check(core.phase == .composing && core.audioEndedAt == 1.6 && !core.releaseRequested, "Stopping the speech keeps the reply open")
+        core.observe(recognition("End reply", times: [3, 3.2]), now: 3.5)
+        check(core.canDispatch && core.body == "please", "End reply sends exactly the reply")
+
+        // Over the speech there is no pause before Reply.
+        let over = recognition("the build passed and Reply please", times: [10, 10.2, 10.4, 10.6, 10.75, 11])
+        core = early(); core.observe(over, now: 11.3)
+        check(core.phase == .composing && core.replyStartedEarly && core.draftText == "please", "Reply interrupts the speech without needing a pause")
+        core.tick(now: 12)
+        check(core.phase == .composing && !core.canDispatch, "Silence after an early Reply never sends")
+        core = early(); core.observe(recognition("Reply yes End reply", times: [11, 11.2, 11.5, 11.7]), now: 12)
+        check(core.canDispatch && core.body == "yes" && core.replyStartedEarly, "A whole reply in one update still asks its speaker to stop")
+
+        // A client that never allowed it keeps the original window.
+        core = NotificationReplyCore(at: 0, manualFinish: true, stopSpeaking: true)
+        core.audioStarted(at: 10); core.observe(over, now: 11.3)
+        check(core.phase == .announcing && !core.canSayReplyEarly && !core.confirmingReply && core.finalizeThrough == nil, "An older client keeps Reply after the speech")
+        core.audioEnded(at: 11.5, completed: true, now: 11.5)
+        check(core.phase == .waiting && !core.replyStartedEarly, "An older client's earlier words are never replayed")
+        for (manual, stop) in [(false, true), (true, false), (false, false)] {
+            core = NotificationReplyCore(at: 0, manualFinish: manual, stopSpeaking: stop)
+            check(!core.allowEarlyReply(announcement: readout), "Early Reply needs an owner that holds the reply and can stop its speaker")
+        }
+        for key in [NotificationReplyCore.Commands.replySpellingKey, NotificationReplyCore.Commands.endReplySpellingKey] {
+            core = NotificationReplyCore(at: 0, commands: .init(disabledIDs: [key]), manualFinish: true, stopSpeaking: true)
+            check(!core.allowEarlyReply(announcement: readout) && !core.canSayReplyEarly, "A turned-off Reply or End reply stays off: \(key)")
+        }
+        core = NotificationReplyCore(at: 0, manualFinish: true, stopSpeaking: true)
+        core.audioStarted(at: 10); core.audioEnded(at: 10.5, completed: true, now: 10.5)
+        check(core.phase == .waiting && !core.allowEarlyReply(announcement: readout), "The original window cannot be reclassified after the speech")
+        core = early(); core.restrictToSpeechDismissalOnly(); core.observe(over, now: 11.3)
+        check(core.phase == .announcing && !core.canSayReplyEarly && core.acceptedControls.isEmpty, "A lost chat origin removes early Reply too")
+        core = early(commands: .init(replySpellings: ["Answer this"]))
+        core.observe(recognition("Answer this thanks", times: [11, 11.2, 11.4]), now: 11.7)
+        check(core.phase == .composing && core.draftText == "thanks", "Configured Reply spellings also work early")
+
+        // Uncommitted words never silence the speech; their final may land after it.
+        let batch = UUID(), text = "the build passed and Reply please", times = [10, 10.2, 10.4, 10.6, 10.75, 11]
+        core = early(); core.observe(recognition(text, times: times, stable: 0, batch: batch), now: 11.2)
+        check(core.phase == .announcing && core.confirmingReply && core.finalizeThrough != nil, "A partial Reply asks for its native final only")
+        core.audioEnded(at: 11.3, completed: true, now: 11.3)
+        check(core.phase == .waiting && core.confirmingReply && core.finalizeThrough != nil, "The speech ending keeps that Reply pending")
+        core.observe(recognition(text, times: times, batch: batch), now: 11.8)
+        check(core.phase == .composing && core.draftText == "please", "Reply spoken over the speech survives a final that lands after it")
+        check(!core.replyStartedEarly, "A completed speaker is never described as interrupted")
+        core = early(); core.observe(recognition(text, times: times, stable: 0, batch: batch), now: 11.2)
+        core.observe(recognition("the build passed and ready please", times: times, stable: 0, batch: batch), now: 11.4)
+        check(core.phase == .announcing && !core.confirmingReply && core.finalizeThrough == nil, "A revised word is not a Reply")
+        core.observe(recognition("Reply", times: [12]), now: 12.3)
+        check(core.phase == .composing, "A later real Reply still works")
+
+        // Ethan's own sentences and old words are not commands.
+        for (sentence, spoken) in [("the build I should reply", [10, 10.2, 10.4, 10.6, 10.8]),
+                                   ("the build don't reply", [10, 10.2, 10.4, 10.5, 10.7]),
+                                   ("the build cancel reply", [10, 10.2, 10.4, 10.6])] {
+            core = early(); core.observe(recognition(sentence, times: spoken), now: 11.2)
+            check(core.phase == .announcing && core.acceptedControls.isEmpty, "Not a request to reply: \(sentence)")
+        }
+        core = early(start: nil); core.observe(recognition("Reply", times: [-1]), now: 0.5)
+        check(core.phase == .preparing, "Words from before this notification cannot open it")
+        core = early(start: nil); core.observe(recognition("Reply", times: [1]), now: 8)
+        check(core.phase == .preparing, "A stale result cannot open it")
+
+        core = early("All set")
+        core.audioEnded(at: 12, completed: true, now: 12)
+        core.observe(recognition("Reply please", times: [12.01, 12.16]), now: 12.35)
+        check(core.phase == .composing && core.draftText == "please", "No blanket pause on a fresh Reply")
+
+        // The speaker's own words cannot open or finish a reply.
+        let instructions = "Say reply now or end reply to send it"
+        core = early(instructions)
+        core.observe(recognition(instructions, times: (0..<9).map { 10 + Double($0) * 0.2 }), now: 12)
+        check(core.phase == .announcing && core.acceptedControls.isEmpty, "The readout saying Reply and End reply cannot command itself")
+        core.audioEnded(at: 12.1, completed: true, now: 12.1)
+        check(core.phase == .waiting, "Its echo is still not a Reply after the exit")
+        core.observe(recognition("Reply yes End reply", times: [12.6, 12.8, 13.1, 13.3]), now: 13.6)
+        check(core.canDispatch && core.body == "yes", "The ordinary window is unchanged after that echo")
+        core = early("Please reapply the patch")
+        core.observe(recognition("please reply the patch", times: [10, 10.2, 10.4, 10.6]), now: 11)
+        check(core.phase == .announcing, "A misheard readout word is not Reply")
+        let choice = "The build passed. Reply with yes or no."
+        core = early(choice); core.observe(recognition("the reply", times: [10.05, 10.2]), now: 10.6)
+        check(core.phase == .announcing, "A bare Reply stays uncertain when the readout says it too")
+        core = early(choice); core.observe(recognition("the reply please wait", times: [10.05, 10.2, 10.4, 10.6]), now: 11)
+        check(core.phase == .composing && core.draftText == "please wait", "Words the readout does not have there identify Ethan")
+
+        // Its last word can land around the exit, with a pause before it. Codex found that the
+        // ordinary window accepted what the early check had just refused.
+        for exit in [10.24, 10.12] {
+            core = early("Please reply"); core.audioEnded(at: exit, completed: true, now: exit)
+            core.observe(recognition("reply", times: [10.2]), now: 10.6)
+            check(core.phase == .waiting && !core.confirmingReply, "The readout's last word is not Reply, exit \(exit)")
+            core.observe(recognition("Reply yes", times: [11, 11.2]), now: 11.5)
+            check(core.phase == .composing && core.draftText == "yes", "A Reply after that echo still works, exit \(exit)")
+        }
+        core = NotificationReplyCore(at: 0, manualFinish: true, stopSpeaking: true)
+        core.allowEarlyReply(announcement: "Please reply", beforePlaybackThrough: 2)
+        core.observe(recognition("Reply", times: [1.5]), now: 1.8)
+        check(core.phase == .composing, "Nothing heard before the speaker may launch is its voice")
+
+        // Its own Shut up, Go away or Open chat neither stops it nor opens the chat.
+        for (spoken, phrase) in [("Tell it to go away now", "go away"), ("Please say open chat", "open chat")] {
+            let words = spoken.split(separator: " ").count
+            core = early(spoken)
+            core.observe(recognition(spoken, times: (0..<words).map { 10.1 + Double($0) * 0.2 }), now: 11.6)
+            check(core.phase == .announcing && core.openChatRequests == 0 && core.acceptedControls.isEmpty, "The readout cannot command itself: \(phrase)")
+            core.observe(recognition("shut up", times: [12, 12.2]), now: 12.5)
+            check(core.reason == "user-stop-speaking", "Another control still works over it: \(phrase)")
+        }
+        core = early("Tell it to go away now")
+        core.observe(recognition("go away go away", times: [11, 11.2, 11.4, 11.6]), now: 11.9)
+        check(core.reason == "user-stop-speaking", "Repeating the control is not what the readout says")
+
+        // Its last words, heard after an early Reply, cannot send or discard that reply.
+        core = early("Passed. End reply sends it.")
+        core.observe(recognition("okay Reply thanks for that", times: [10.1, 10.3, 10.5, 10.7, 10.9]), now: 11.1)
+        check(core.phase == .composing && core.draftText == "thanks for that", "Early Reply beside a readout that names End reply")
+        core.observe(recognition("end reply", times: [11.2, 11.4]), now: 11.6)
+        check(core.phase == .composing && !core.canDispatch, "The speaker's End reply cannot send")
+        core.audioEnded(at: 11.7, completed: false, now: 11.7)
+        check(core.phase == .composing && !core.canDispatch, "Its exit does not replay that End reply")
+        core.observe(recognition("End reply", times: [13, 13.2]), now: 13.5)
+        check(core.canDispatch && core.body?.hasPrefix("thanks for that") == true, "Ethan's End reply after the exit sends")
+        core = early("Tell it to go away now")
+        core.observe(recognition("Reply please wait", times: [10.1, 10.3, 10.5]), now: 10.8)
+        core.observe(recognition("go away", times: [11, 11.2]), now: 11.4)
+        check(core.phase == .composing, "The speaker's Go away cannot discard the reply")
+        core.audioEnded(at: 11.5, completed: false, now: 11.5)
+        core.observe(recognition("go away", times: [12, 12.2]), now: 12.5)
+        check(core.reason == "user-dismissed", "Ethan's Go away still dismisses it")
+
+        // The app's spoken-command rules still decide, and a refusal spends nothing.
+        core = early()
+        var beforeEnd: [Bool] = []
+        core.approveSpokenControl = {
+            guard $0.control == .reply else { return .allow }
+            beforeEnd.append($0.beforeAudioEnd)
+            return $0.words[$0.range].first?.start == 10.75 ? .reject : .allow
+        }
+        core.observe(over, now: 11.3)
+        check(core.phase == .announcing && !core.confirmingReply && beforeEnd.allSatisfy { $0 } && !beforeEnd.isEmpty, "A refused early Reply leaves the speech alone")
+        core.audioEnded(at: 11.5, completed: true, now: 11.5)
+        core.observe(recognition("Reply", times: [18]), now: 18.3)
+        check(core.phase == .composing && beforeEnd.last == false, "The full seven seconds remain after a refusal")
+        core = early()
+        var approved = false
+        core.approveSpokenControl = { $0.control == .reply && !approved ? .pending : .allow }
+        core.observe(over, now: 11.3)
+        check(core.phase == .announcing && core.confirmingReply, "An undecided early Reply stays pending")
+        approved = true; core.tick(now: 11.4)
+        check(core.phase == .composing && core.replyStartedEarly, "Its verdict accepts the same words")
+
+        // Stop, failure, typing and long dictation keep their existing meanings.
+        core = early(); core.observe(recognition("Shut up", times: [11, 11.2]), now: 11.4)
+        check(core.reason == "user-stop-speaking" && !core.replyStartedEarly && !core.canDispatch, "Shut up still only stops")
+        core = early(); core.audioEnded(at: 11, completed: false, now: 11)
+        check(core.reason == "announcement-not-completed", "A failed readout with no Reply still ends the attempt")
+        core = early(); core.observe(over, now: 11.3)
+        check(core.beginTyping(now: 11.5) && core.draftText == "please" && core.updateTypedText("Typed"), "Typing can take over an early reply")
+        core.audioEnded(at: 11.6, completed: false, now: 11.6)
+        check(core.typingReply && core.draftText == "Typed", "The speaker's exit cannot touch the typed draft")
+        core = early(); core.observe(over, now: 11.3)
+        core.dismiss()
+        check(core.reason == "user-dismissed" && core.replyStartedEarly && !core.canDispatch, "Dismissing discards the reply but keeps its speech stop")
+        core = early(); core.observe(over, now: 11.3)
+        for time in stride(from: 15.0, through: 900, by: 5) { core.ownerSeen(at: time); core.tick(now: time) }
+        check(core.phase == .composing, "Long pauses keep an early reply open while its owner lives")
+        core.tick(now: 911)
+        check(core.reason == "owner-lost" && !core.canDispatch, "A lost owner still cancels unsent")
+    }
+
     static func main() {
         naturalMultipartPauses()
+        earlyReplies()
         // A complete separate wake may leave an unused notification opportunity.
         // It must never release actual/pending replies or announcement audio.
         // Found and fixed by GPT-6.1 Sol. — GPT-6.1 Sol

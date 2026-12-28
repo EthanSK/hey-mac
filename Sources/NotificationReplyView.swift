@@ -2,6 +2,16 @@
 import AppKit
 import SwiftUI
 
+extension NotificationReplyCore.Phase {
+    var outlineMotion: ReplyOrbit.Motion? {
+        switch self {
+        case .preparing, .announcing, .waiting, .composing: .waiting
+        case .releasing: .sending
+        case .queued, .delivered, .cancelled, .unavailable: nil
+        }
+    }
+}
+
 extension NotificationReplyCoordinator.Readiness {
     var message: String {
         switch self {
@@ -63,7 +73,7 @@ extension NotificationReplyControl {
     }
     func help(commandSeconds: Double) -> String {
         switch self {
-        case .reply: return "Starts your reply. Say it within \(Int(commandSeconds)) seconds after a notification finishes, or when Say Reply appears if speech was skipped. Pauses keep listening."
+        case .reply: return "Starts your reply. Say it as soon as the panel offers Reply, even while the notification is playing. That stops the speech. You can also say it within \(Int(commandSeconds)) seconds after the notification finishes. Pauses keep listening."
         case .end: return "Sends your reply to the original chat."
         case .cancel: return "Discards your reply. Nothing is sent."
         case .stop: return "Stops the notification that’s speaking and cancels its reply."
@@ -617,7 +627,7 @@ enum NotificationReplyPlacement {
                 submitTyped: { [weak self] in self?.submitTyped() },
                 claimFocus: { [weak self] in self?.claimFocus(id) },
                 attachEditor: { [weak self] in self?.attach($0, on: id) }, openChat: openChat)
-                .padding(12).frame(width: width, alignment: .topLeading).hchatPanel(pending: !Self.isOutcome(presentation.phase)))
+                .padding(12).frame(width: width, alignment: .topLeading).hchatPanel(orbit: presentation.phase.outlineMotion))
             let existing = panels[id]
             let panel = existing ?? Panel(content: view)
             panel.host.rootView = view
@@ -836,6 +846,8 @@ struct NotificationReplyHUDContent: View {
         // Continues the Type reply he clicked. — Claude Opus 5.5
         if editing || (!presentation.canSayReply && presentation.phase == .waiting) { return "Type reply" }
         if presentation.confirmingReply { return "Confirming Reply…" }
+        // Ethan reads the panel and answers before the speech; the usual prompt is already true. — Claude Opus 5.6
+        if presentation.phase == .preparing, presentation.canSayReplyEarly { return "Say Reply" }
         if presentation.phase == .composing, let finish = presentation.confirmingFinish { return "Confirming \(finish.phrase)…" }
         if presentation.deliveryCommitted, [.cancelled, .unavailable].contains(presentation.phase) { return "Delivery unconfirmed" }
         return Self.statusTitle(presentation.phase, reason: presentation.reason, replyAccepted: presentation.replyAccepted)
@@ -880,8 +892,17 @@ struct NotificationReplyHUDContent: View {
     }
     var detail: String {
         switch presentation.phase {
-        case .preparing: return "Getting the original chat ready."
-        case .announcing: return presentation.canSayStopSpeaking ? "Say \(NotificationReplyCore.Commands.stopSpeakingPhrase) to stop speaking." : "Wait for the notification to finish."
+        case .preparing:
+            if presentation.confirmingReply { return "" }
+            return presentation.canSayReplyEarly ? "You don’t need to wait for the notification to play." : "Getting the original chat ready."
+        case .announcing:
+            if presentation.confirmingReply { return "" }
+            if presentation.canSayReplyEarly {
+                return presentation.canSayStopSpeaking
+                    ? "Say \(NotificationReplyCore.Commands.replyPhrase) to answer now, or \(NotificationReplyCore.Commands.stopSpeakingPhrase) to stop speaking."
+                    : "Say \(NotificationReplyCore.Commands.replyPhrase) to answer now."
+            }
+            return presentation.canSayStopSpeaking ? "Say \(NotificationReplyCore.Commands.stopSpeakingPhrase) to stop speaking." : "Wait for the notification to finish."
         // Saying Reply and pausing don't apply to a typed reply; a paused video still does. — Claude Opus 5.5
         case .waiting:
             if dismissalOnly { return "Say \(NotificationReplyCore.Commands.stopSpeakingPhrase) to dismiss." }
@@ -1000,7 +1021,8 @@ struct NotificationReplyHUDContent: View {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
                     if !editing && (presentation.confirmingReply || (presentation.phase == .composing && presentation.confirmingFinish != nil))
-                        || [.preparing, .announcing, .releasing].contains(presentation.phase) { ProgressView().controlSize(.small) }
+                        || ([.preparing, .announcing, .releasing].contains(presentation.phase)
+                            && !(presentation.phase == .preparing && presentation.canSayReplyEarly)) { ProgressView().controlSize(.small) }
                     else { Image(systemName: symbol) }
                     Text((isPreview ? "Preview · " : "") + title).font(.system(size: 15, weight: .semibold, design: .rounded))
                     Spacer(minLength: 0)

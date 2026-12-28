@@ -1,5 +1,12 @@
 # Hey Mac engineering notes
 
+## 28 December 2026 — Accept Reply over a notification's own speech
+
+- Speech runs straight into an interrupting Reply, so the usual pause before a command is missing. Test Reply with no gap, and with its native final arriving after the speech ends.
+- The app accepts Reply but the speaker's process has to stop. Offer it only when both sides negotiate it, and let the speaker act on the app's published status rather than on a request that may have lost its receipt.
+- Stopping the speech makes its exit incomplete. Test late, repeated and missing audio facts after acceptance, because each of them used to cancel the attempt.
+- The microphone hears the notification too. Test text that contains Reply, a sound-alike and End reply, including words that arrive after acceptance. — Claude Opus 5.6
+
 ## 28 December 2026 — Native title bars and Magic Wand dragging
 
 - Home and Settings used a hidden drag view over scrollable content. A mouse could invoke it, but the Wand could hit the underlying scroll area. Keep the macOS title and empty toolbar space native. Put actual controls in toolbar items.

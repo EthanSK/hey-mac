@@ -23,7 +23,7 @@ closes its feedback after ten seconds; it does not leave an abandoned microphone
 The instance-bound client acknowledges ownership through its existing one-second status polling.
 During preparing, each valid status call renews a ten-second liveness lease, within a hard
 180-second setup bound. This permits the existing speaker's bounded rendering/bridge startup
-without moving the spoken opportunity: that still begins at the actual successful audio exit.
+while preserving the full seven seconds after playback if no early reply was accepted.
 
 New clients opt into `manualFinish:true` only when their calling queue and all existing watchdogs
 support the app-owned composing lease. Missing/false retains the legacy bounded reply policy.
@@ -107,6 +107,42 @@ audio start or interrupted child. The app's terminal cancelled state
 can never grant body-send permission. Physical detection and audible-stop latency need separate
 acceptance evidence; a requested stop alone is not proof that playback stopped.
 
+### Reply before or during the speech
+
+You can read the panel, say Reply straight away and have the speech stop. A client asks for this with
+`notificationReply.allowEarlyReply` after prepare and before audio. It is a separate operation because
+deployed clients refuse unknown prepare fields, but ignore operations they do not know. Ask only when
+the client, its loaded queue and the native speaker can all stop for an accepted Reply and hold the
+same FIFO turn. The app also requires `manualFinish`, `stopSpeaking`, a valid origin, and Reply and
+End reply turned on. The returned `earlyReply` is the answer. Any other combination keeps the
+seven-second Reply window after the speech, and nothing else changes.
+
+While `earlyReply` is true, the existing listener accepts Reply in preparing and announcing. The words
+must be natively final, like Shut up, because accepting them stops the speech. A Reply spoken over the
+speech whose final arrives after it still counts. Later words in the same update stay in the reply. A
+refused, revised or uncertain Reply is ignored and never spends the ordinary window.
+
+Acceptance moves straight to composing with `replyStartedEarly:true`, `opportunityKind:"early"` and
+`releaseRequested:false`. The negotiated speaker reads that exact event/instance status in its existing
+playback pump, stops its own child, balances its media pause and holds the turn until the app's
+decision. `replyStartedEarly` stays true after a cancellation, so a discarded reply does not restart
+the speech. It is neither a release nor a send. Late, repeated or incomplete audio facts cannot cancel
+an accepted early reply. `mediaReleased` is still required before the one dispatch.
+
+The microphone also hears the speaker, so the app compares only this event's `spokenText`:
+
+- If it contains Reply or a similar-sounding word, a Reply over the speech needs at least two heard
+  neighbouring words, one of them after it, that the text does not have there. Otherwise say Reply
+  again after the speech. The same check applies to Shut up, Go away and the open-chat phrases when the
+  text contains them; repeating the phrase works. Attempts without `earlyReply` keep the literal policy
+  above.
+- Until just after the speaker's exit, End reply, Cancel reply, a dismissal or an open-chat phrase is
+  ignored in an early reply when its last word is in the text. Without an exit fact, this ends at the
+  45-second announcement limit.
+- Speaker words heard before the child stops can still appear in the visible draft.
+
+Fixtures cover the decisions. Recognition over real speech and audible-stop latency need a live check.
+
 Operations, all scoped to one notification UUID:
 
 - `notificationReply.prepare`: `eventID`, `threadID`, `turnID`, `questionID`, `spokenText`, optional Booleans `manualFinish` and `stopSpeaking`.
@@ -114,12 +150,15 @@ Operations, all scoped to one notification UUID:
   Hey Mac captures the exact origin's new-user-message boundary and validates an open question.
   It returns its authoritative settings, maximum post-audio hold, current disposition, app-instance
   token, and a private status-file path. An unavailable reply attempt must not fail ordinary TTS.
+- `notificationReply.allowEarlyReply`: `eventID`, `instance`. Optional capability, sent at most once and
+  never retried. The snapshot's `earlyReply` says whether Reply works before the speech ends.
 - `notificationReply.audioStarted`: `eventID`, `startedUptime`, `startedWall` from the actual
   parked audio child's admission/unpark, not synthesis completion or process launch. This is not
-  verified physical speaker/DAC onset; command opportunity is anchored to actual child exit below.
+  verified physical speaker/DAC onset. The post-speech window starts at actual child exit.
 - `notificationReply.audioEnded`: `eventID`, `endedUptime`, `endedWall`, `completed` from that
-  same audio child's exit. A failed, stale or discontinuous-clock exit cancels without sending.
-  The spoken command must start in the following seven seconds. Recognition can arrive later;
+  same audio child's exit. Without an accepted early reply, a failed, stale or discontinuous-clock
+  exit cancels without sending. A post-speech Reply must start in the following seven seconds.
+  Recognition can arrive later.
   Hey Mac uses the captured audio/word timeline and bounded recognition confirmation.
 - `notificationReply.fallbackReady`: `eventID`, `instance`, `deliveredUptime`, `deliveredWall`,
   `skipReason`. This optional capability opens a visual-only opportunity for intended speech that
@@ -289,6 +328,8 @@ The original lifecycle callback schemas and notification protocol integer remain
 
 The example numbers are synthetic. Before a window opens, kind is `none` and the three clocks are
 null. Successful speech uses kind `audio`, its real exit as opportunityUptime, and null visual clocks.
+A Reply accepted before that exit uses kind `early`, its own spoken end and null visual clocks. A later
+`fallbackReady` for that event returns the open reply unchanged instead of opening a second window.
 Metadata contains no notification or reply body. The two-second wording in old receipts is historical;
 current app-owned `limits.commandSeconds` is 7, with unchanged initial confirmation/drain and End-only
 allowance. Settings and the visible prompt compose that same bound. Maximum hold is 196.6 seconds.

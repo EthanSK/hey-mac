@@ -62,6 +62,8 @@ import Foundation
         var canSayReply = true
         var canOpenChat = false
         var finishInstructions = NotificationReplyCore.Commands.finishHint
+        // Reply already works, before or during this notification's speech. — Claude Opus 5.6
+        var canSayReplyEarly = false
     }
     /// What the panel may say about the browser video during an accepted reply. Ethan asked for the
     /// video to stay paused while he replies. Only an owner holding Agent Flow Bridge's actual receipt
@@ -270,6 +272,26 @@ import Foundation
         return snapshot(session)
     }
 
+    /// Ethan: "I can actually start replying straight away if I say reply and then … stop the text to
+    /// speech". The speech client asks for this only when its own native speaker can stop for the
+    /// accepted Reply. The returned earlyReply is the answer; an ineligible attempt keeps its
+    /// post-speech window. This opens no microphone, session or second decision. — Claude Opus 5.6
+    func allowEarlyReply(event: UUID, instance: UUID) async throws -> [String: Any] {
+        let session = try selected(event, instance)
+        if active == event, session.origin != nil, session.lease.valid, session.fallback == nil,
+           !session.hiddenStopOnly, !session.presentationDismissed {
+            if !session.core.earlyReply, readiness == .ready,
+               session.core.allowEarlyReply(announcement: session.spokenText, beforePlaybackThrough: now) {
+                // The panel may already be visible during origin validation. Process words
+                // we captured then, before the caller can start this speaker. — Codex
+                session.core.tick(now: now)
+                if let requested = session.core.finalizeThrough { finalizeRecognition?(requested) }
+            }
+        }
+        publish(session)
+        await files.flush()
+        return snapshot(session)
+    }
     func audioStarted(event: UUID, instance: UUID, uptime: Double, wall: Double) throws -> [String: Any] {
         let session = try selected(event, instance)
         guard session.fallback == nil else { throw Failure.invalidEvent }
@@ -277,6 +299,9 @@ import Foundation
             guard started == uptime else { throw Failure.invalidEvent }; return snapshot(session)
         }
         guard validClock(uptime, wall, maxAge: 10), uptime >= session.core.preparedAt else {
+            // A late clock cannot discard a reply Ethan already started. Without it, the core
+            // waits for the speaker's exit fact before trusting an echoed ending. — Claude Opus 5.6
+            if session.core.replyStartedEarly { return snapshot(session) }
             session.core.cancel("audio-start-stale"); publish(session); return snapshot(session)
         }
         if session.hiddenStopOnly, session.core.phase == .preparing {
@@ -291,9 +316,14 @@ import Foundation
         let session = try selected(event, instance)
         guard session.fallback == nil else { throw Failure.invalidEvent }
         if let ended = session.core.audioEndedAt {
-            guard ended == uptime else { throw Failure.invalidEvent }; return snapshot(session)
+            guard ended == uptime || session.core.replyStartedEarly else { throw Failure.invalidEvent }; return snapshot(session)
         }
         guard validClock(uptime, wall, maxAge: 5), let started = session.started, uptime >= started else {
+            // The exit itself is certain by now, so this receipt time is a safe later bound. — Claude Opus 5.6
+            if session.core.replyStartedEarly {
+                session.core.audioEnded(at: now, completed: completed, now: now)
+                publish(session); return snapshot(session)
+            }
             session.core.cancel("audio-end-stale"); publish(session); return snapshot(session)
         }
         session.core.audioEnded(at: uptime, completed: completed, now: now)
@@ -307,6 +337,9 @@ import Foundation
             guard fallback.uptime == deliveredUptime, fallback.wall == deliveredWall, fallback.reason == skipReason else { throw Failure.invalidEvent }
             return snapshot(session) // An identical callback never opens or extends a second window.
         }
+        // Reply was accepted before this speech could start or be skipped. It already owns the
+        // attempt, so the visual prompt has nothing left to open. — Claude Opus 5.6
+        if session.core.replyStartedEarly { return snapshot(session) }
         guard ["agent-flow-speech-denied", "audio-unavailable-before-start"].contains(skipReason), session.started == nil,
               session.core.phase == .preparing, session.core.opportunityAt == nil,
               validClock(deliveredUptime, deliveredWall, maxAge: NotificationReplyCore.maxSetupSeconds) else { throw Failure.invalidEvent }
@@ -543,6 +576,10 @@ import Foundation
     // its physical-input snapshot. No external classifier gates Reply, Stop or navigation. — Codex
     private func approveSpokenControl(_ candidate: NotificationReplyCore.ControlCandidate, in session: Session) -> NotificationReplyCore.ControlDecision {
         if session.hiddenStopOnly && candidate.control != .stop { return .reject }
+        // Before the speech ends, a Voice call can leave this listener open for Shut up alone.
+        // Words said then belong to the call. Read no core state: this runs inside its mutation. — Claude Opus 5.6
+        let replyBlocked = candidate.beforeAudioEnd && (readiness != .ready || session.origin == nil
+            || !session.lease.valid || session.presentationDismissed)
         let settings = commandRejectionWords(), key = candidate.control.spellingKey
         let words = candidate.words.map(\.text), range = candidate.range
         guard range.lowerBound >= 0, !range.isEmpty, range.upperBound <= words.count else { return .reject }
@@ -560,8 +597,8 @@ import Foundation
         }) else { return .reject }
         // Notification words are mapped to uptime in NotificationReplySpeech.
         // Never compare the recognizer's relative clock to the speaker. — GPT-6.3 Astra
-        if measured, let first = span.first, let last = span.last, first.start <= last.end,
-           ignoreEcho?(candidate.control, first.start...last.end) == true {
+        if replyBlocked || (measured && span[0].start <= span[span.count - 1].end
+           && ignoreEcho?(candidate.control, span[0].start...span[span.count - 1].end) == true) {
             session.rejectedControls.append(.init(control: candidate.control, clock: clock, audio: audio))
             if session.rejectedControls.count > 64 { session.rejectedControls.removeFirst() }
             return .reject
@@ -830,9 +867,12 @@ import Foundation
                 "canSayReply": session.core.canSayReply,
                 "manualFinish": session.core.manualFinish,
                 "stopSpeaking": session.core.stopSpeaking,
+                // The speaker acts on replyStartedEarly alone, so a Reply that is cancelled a moment
+                // later still silences it. Neither field is a release or a send. — Claude Opus 5.6
+                "earlyReply": session.core.earlyReply, "replyStartedEarly": session.core.replyStartedEarly,
                 "ownerLeaseSeconds": NotificationReplyCore.ownerLeaseSeconds,
                 "ownerLeaseExpiresUptime": session.core.ownerLeaseExpiresUptime as Any? ?? NSNull(),
-                "opportunityKind": session.fallback != nil ? "visual" : session.core.audioEndedAt != nil ? "audio" : "none",
+                "opportunityKind": session.fallback != nil ? "visual" : session.core.replyStartedEarly ? "early" : session.core.audioEndedAt != nil ? "audio" : "none",
                 "opportunityUptime": session.core.opportunityAt as Any? ?? NSNull(),
                 "visualDeliveredUptime": session.fallback?.uptime as Any? ?? NSNull(),
                 "visualDeliveredWall": session.fallback?.wall as Any? ?? NSNull(),
@@ -863,6 +903,7 @@ import Foundation
             + ":" + String(describing: session.relay?.nativeAcceptedWall) + ":" + (session.interruptionReason ?? "")
             + ":" + (deliverySnapshot(session)["state"] as? String ?? "")
             + ":" + String(session.core.typedReply) + ":" + (session.typingError ?? "")
+            + ":" + String(session.core.earlyReply) + ":" + String(session.core.replyStartedEarly)
         guard session.signature != signature else {
             if session.core.phase == .composing, session.presentedTextRevision != session.core.textRevision {
                 present(session)
@@ -971,7 +1012,7 @@ import Foundation
             canTypeReply: session.core.canBeginTyping && session.origin != nil && session.lease.valid,
             typingReply: session.core.typingReply, canSubmitTypedReply: session.core.canSubmitTypedReply && session.typingError == nil,
             typingError: session.typingError, canSayReply: session.core.canSayReply, canOpenChat: true,
-            finishInstructions: session.core.finishInstructions))
+            finishInstructions: session.core.finishInstructions, canSayReplyEarly: session.core.canSayReplyEarly))
     }
     private func startTimer() {
         guard timer == nil else { return }

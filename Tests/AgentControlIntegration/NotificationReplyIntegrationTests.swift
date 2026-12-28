@@ -1220,6 +1220,210 @@ import SwiftUI
         }
     }
 
+    // Ethan: "they should start listening before like while you're speaking … so I can actually
+    // start replying straight away". Fixture words, clock and delivery only. — Claude Opus 5.6
+    private func early(_ f: Fixture, event: UUID, playing: Bool, spokenText: String = "The build passed.") async throws -> [String: Any] {
+        let m = f.coordinator
+        _ = try await m.prepare(event: event, thread: f.origin.thread, turn: nil, question: "",
+            spokenText: spokenText, manualFinish: true, stopSpeaking: true)
+        let allowed = try await m.allowEarlyReply(event: event, instance: m.instance)
+        guard playing else { return allowed }
+        f.clock.time += 0.1
+        return try m.audioStarted(event: event, instance: m.instance, uptime: f.clock.time, wall: f.clock.wallBase + f.clock.time)
+    }
+    private func hear(_ f: Fixture, _ text: String, at start: Double, batch: UUID = UUID()) {
+        let words = text.lowercased().split(separator: " ").enumerated().map {
+            NotificationReplyCore.Word(text: String($0.element), start: start + Double($0.offset) * 0.2, end: start + Double($0.offset) * 0.2 + 0.1)
+        }
+        f.clock.time = words.last!.end + 0.2
+        f.coordinator.recognized(.init(batch: batch, text: text, words: words, stableWords: words.count))
+    }
+    func testReplyAlreadyHeardBeforeTheSpeakerCanStart() async throws {
+        let f = try fixture(), m = f.coordinator, event = UUID()
+        _ = try await m.prepare(event: event, thread: f.origin.thread, turn: nil, question: "",
+            spokenText: "Please reply", manualFinish: true, stopSpeaking: true)
+        hear(f, "Reply please", at: 100.1)
+        let accepted = try await m.allowEarlyReply(event: event, instance: m.instance)
+        XCTAssertEqual(accepted["phase"] as? String, "composing")
+        XCTAssertEqual(accepted["replyStartedEarly"] as? Bool, true)
+        XCTAssertEqual(accepted["releaseRequested"] as? Bool, false)
+        XCTAssertEqual(f.calls.count, 0)
+        await m.shutdown()
+    }
+
+    func testEarlyReplyStopsItsSpeechAndSendsOnceOnlyAfterCleanup() async throws {
+        for playing in [false, true] {
+            let f = try fixture(), m = f.coordinator, event = UUID(), video = ReplyVideo()
+            m.compositionVideo = video
+            var shown: [NotificationReplyCoordinator.Presentation] = [], cues: [NotificationReplyControl] = []
+            m.showPresentation = { if let value = $0 { shown.append(value) } }
+            m.acceptedControl = { control, _ in cues.append(control) }
+            let offered = try await early(f, event: event, playing: playing)
+            XCTAssertEqual(offered["earlyReply"] as? Bool, true)
+            XCTAssertEqual(offered["replyStartedEarly"] as? Bool, false)
+            XCTAssertEqual(offered["phase"] as? String, playing ? "announcing" : "preparing")
+            XCTAssertEqual(shown.last?.canSayReplyEarly, true)
+
+            hear(f, "Reply please", at: 100.5)
+            let started = try m.status(event: event, instance: m.instance)
+            XCTAssertEqual(started["phase"] as? String, "composing")
+            XCTAssertEqual(started["replyStartedEarly"] as? Bool, true, "The exact speaker is asked to stop")
+            XCTAssertEqual(started["opportunityKind"] as? String, "early")
+            XCTAssertEqual(started["replyAccepted"] as? Bool, true)
+            XCTAssertEqual(started["releaseRequested"] as? Bool, false, "Stopping speech never ends the reply")
+            XCTAssertEqual(shown.last?.replyText, "please", "Words in the same update are kept")
+            XCTAssertEqual(cues, [.reply]); XCTAssertEqual(video.acquired.count, 1)
+            let saved = try XCTUnwrap(started["statusFile"] as? String)
+            await m.waitForPendingDelivery()
+            let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: saved)))
+            let file = try XCTUnwrap(stored as? [String: Any])
+            XCTAssertEqual(file["replyStartedEarly"] as? Bool, true, "The native speaker reads the same decision from the private status")
+
+            if playing {
+                f.clock.time = 101.2
+                let ended = try m.audioEnded(event: event, instance: m.instance, uptime: 101.2, wall: f.clock.wallBase + 101.2, completed: false)
+                XCTAssertEqual(ended["phase"] as? String, "composing", "The interrupted speech cannot cancel the reply")
+            }
+            hear(f, "do it", at: 102)
+            hear(f, "End reply", at: 103)
+            XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "releasing")
+            XCTAssertEqual(f.calls.count, 0, "Nothing is sent before the speaker confirms cleanup")
+            for _ in 0..<2 {
+                _ = try await m.mediaReleased(event: event, instance: m.instance, released: true)
+                await m.waitForPendingDelivery()
+            }
+            XCTAssertEqual(f.calls.count, 1, "One reply, once")
+            XCTAssertEqual(f.relays.latest?.request.thread, f.origin.thread)
+            XCTAssertEqual(f.relays.latest?.request.prompt.contains("please do it"), true)
+            XCTAssertEqual(cues, [.reply, .end])
+            await m.shutdown()
+        }
+    }
+    func testEarlyReplyUnconfirmedCleanupNeverSends() async throws {
+        let f = try fixture(), m = f.coordinator, event = UUID()
+        _ = try await early(f, event: event, playing: true)
+        hear(f, "Reply yes End reply", at: 100.5)
+        XCTAssertEqual(try m.status(event: event, instance: m.instance)["replyStartedEarly"] as? Bool, true)
+        let released = try await m.mediaReleased(event: event, instance: m.instance, released: false)
+        XCTAssertEqual(released["reason"] as? String, "media-release-unconfirmed")
+        await m.waitForPendingDelivery()
+        XCTAssertEqual(f.calls.count, 0)
+        await m.shutdown()
+    }
+    func testEarlyReplyNeedsItsExactEligibleClientAndOrigin() async throws {
+        // A client that never asks, or cannot stop its own speaker, keeps the original window.
+        for (manual, stop, asks) in [(true, true, false), (true, false, true), (false, true, true), (false, false, true)] {
+            let f = try fixture(), m = f.coordinator, event = UUID()
+            _ = try await m.prepare(event: event, thread: f.origin.thread, turn: nil, question: "",
+                spokenText: "The build passed.", manualFinish: manual, stopSpeaking: stop)
+            if asks {
+                let answer = try await m.allowEarlyReply(event: event, instance: m.instance)
+                XCTAssertEqual(answer["earlyReply"] as? Bool, false)
+                XCTAssertEqual(answer["phase"] as? String, "preparing", "Refusing early Reply changes nothing else")
+            }
+            f.clock.time = 100.1
+            _ = try m.audioStarted(event: event, instance: m.instance, uptime: 100.1, wall: f.clock.wallBase + 100.1)
+            hear(f, "Reply please", at: 100.5)
+            XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "announcing")
+            f.clock.time = 101.5
+            _ = try m.audioEnded(event: event, instance: m.instance, uptime: 101.5, wall: f.clock.wallBase + 101.5, completed: true)
+            hear(f, "Reply yes", at: 102)
+            let after = try m.status(event: event, instance: m.instance)
+            XCTAssertEqual(after["phase"] as? String, "composing")
+            XCTAssertEqual(after["replyStartedEarly"] as? Bool, false)
+            XCTAssertEqual(after["opportunityKind"] as? String, "audio")
+            await m.shutdown()
+        }
+        for blocked in ["voice", "origin", "dismissed", "ended"] {
+            let f = try fixture(), m = f.coordinator, event = UUID()
+            m.currentDismissalReadiness = { .ready }
+            if blocked == "voice" { m.currentReadiness = { .voiceActive } }
+            if blocked == "origin" { m.captureOrigin = { _, _, _ in throw NotificationReplyOrigin.Failure.originStale } }
+            _ = try await m.prepare(event: event, thread: f.origin.thread, turn: nil, question: "",
+                spokenText: "The build passed.", manualFinish: true, stopSpeaking: true)
+            if blocked == "dismissed" { m.dismiss(event: event) }
+            if blocked == "ended" {
+                f.clock.time = 100.1
+                _ = try m.audioStarted(event: event, instance: m.instance, uptime: 100.1, wall: f.clock.wallBase + 100.1)
+                f.clock.time = 100.4
+                _ = try m.audioEnded(event: event, instance: m.instance, uptime: 100.4, wall: f.clock.wallBase + 100.4, completed: true)
+            }
+            let answer = try await m.allowEarlyReply(event: event, instance: m.instance)
+            XCTAssertEqual(answer["earlyReply"] as? Bool, false, blocked)
+            XCTAssertEqual(f.calls.count, 0)
+            await m.shutdown()
+        }
+        let f = try fixture(), m = f.coordinator, event = UUID()
+        _ = try await early(f, event: event, playing: false)
+        do { _ = try await m.allowEarlyReply(event: event, instance: UUID()); XCTFail("Another app instance") }
+        catch { XCTAssertEqual(error as? NotificationReplyCoordinator.Failure, .differentInstance) }
+        do { _ = try await m.allowEarlyReply(event: UUID(), instance: m.instance); XCTFail("Another notification") }
+        catch { XCTAssertEqual(error as? NotificationReplyCoordinator.Failure, .invalidEvent) }
+        await m.shutdown()
+    }
+    func testWordsSpokenToAVoiceCallDuringSpeechNeverBecomeAnEarlyReply() async throws {
+        let f = try fixture(), m = f.coordinator, event = UUID(), batch = UUID()
+        m.currentDismissalReadiness = { .ready }
+        _ = try await early(f, event: event, playing: true)
+        m.currentReadiness = { .voiceActive }
+        hear(f, "Reply please", at: 100.5, batch: batch)
+        XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "announcing")
+        m.currentReadiness = { .ready }
+        hear(f, "Reply please", at: 100.5, batch: batch)
+        XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "announcing", "The call ending cannot replay its words")
+        hear(f, "Reply please", at: 103)
+        XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "composing")
+        XCTAssertEqual(f.calls.count, 0)
+        await m.shutdown()
+    }
+    func testLateSpeakerFactsCannotCancelAnEarlyReply() async throws {
+        let f = try fixture(), m = f.coordinator, event = UUID()
+        _ = try await early(f, event: event, playing: false)
+        hear(f, "Reply please", at: 100.5)
+        XCTAssertTrue(m.isComposing)
+        _ = try m.audioStarted(event: event, instance: m.instance, uptime: 100.9, wall: f.clock.wallBase + 50)
+        XCTAssertTrue(m.isComposing, "A mismatched start clock")
+        _ = try m.audioEnded(event: event, instance: m.instance, uptime: 100.95, wall: f.clock.wallBase + 100.95, completed: false)
+        XCTAssertTrue(m.isComposing, "An exit without a usable start")
+        f.clock.time += 0.2
+        _ = try m.audioEnded(event: event, instance: m.instance, uptime: 101, wall: f.clock.wallBase + 101, completed: false)
+        let prompt = try await fallback(f, event: event)
+        XCTAssertEqual(prompt["phase"] as? String, "composing", "A skipped readout opens no second window")
+        XCTAssertEqual(prompt["opportunityKind"] as? String, "early")
+        await m.shutdown()
+    }
+    func testDiscardingAnEarlyReplyStillStopsItsSpeechAndSendsNothing() async throws {
+        for spoken in [false, true] {
+            let f = try fixture(), m = f.coordinator, event = UUID()
+            _ = try await early(f, event: event, playing: true)
+            hear(f, "Reply please", at: 100.5)
+            if spoken { hear(f, "Cancel reply", at: 101.5) } else { m.dismiss(event: event) }
+            let result = try m.status(event: event, instance: m.instance)
+            XCTAssertEqual(result["phase"] as? String, "cancelled")
+            XCTAssertEqual(result["reason"] as? String, spoken ? "cancel-reply" : "user-dismissed")
+            XCTAssertEqual(result["replyStartedEarly"] as? Bool, true, "Its speaker must still stop")
+            _ = try await m.mediaReleased(event: event, instance: m.instance, released: true)
+            await m.waitForPendingDelivery()
+            XCTAssertEqual(f.calls.count, 0)
+            await m.shutdown()
+        }
+    }
+    func testPanelOffersReplyBeforeAndDuringSpeechOnlyWhenItWorks() {
+        func content(_ phase: NotificationReplyCore.Phase, confirming: Bool = false, stop: Bool = false, early: Bool) -> NotificationReplyHUDContent {
+            .init(presentation: .init(event: UUID(), phase: phase, reason: "", spokenText: "Original fixture.",
+                confirmingReply: confirming, canSayStopSpeaking: stop, canSayReplyEarly: early))
+        }
+        XCTAssertEqual(content(.preparing, early: true).title, "Say Reply")
+        XCTAssertEqual(content(.preparing, early: true).detail, "You don’t need to wait for the notification to play.")
+        XCTAssertEqual(content(.announcing, early: true).detail, "Say Reply to answer now.")
+        XCTAssertEqual(content(.announcing, stop: true, early: true).detail, "Say Reply to answer now, or Shut up to stop speaking.")
+        XCTAssertEqual(content(.announcing, confirming: true, stop: true, early: true).title, "Confirming Reply…")
+        XCTAssertEqual(content(.announcing, confirming: true, stop: true, early: true).detail, "")
+        XCTAssertEqual(content(.preparing, early: false).title, "Preparing reply…")
+        XCTAssertEqual(content(.announcing, stop: true, early: false).detail, "Say Shut up to stop speaking.")
+        XCTAssertEqual(content(.announcing, early: false).detail, "Wait for the notification to finish.")
+    }
+
     func testDismissalOnlyPanelDoesNotPromiseTypingOrReply() {
         let value = NotificationReplyCoordinator.Presentation(event: UUID(), phase: .waiting, reason: "",
             spokenText: "Original fixture.", canSayStopSpeaking: true, canSayReply: false)
@@ -1488,6 +1692,11 @@ import SwiftUI
             let result = try await control.handle(request(args))
             XCTAssertEqual((result.result as? [String: Any])?["manualFinish"] as? Bool, flag ?? false)
             XCTAssertEqual((result.result as? [String: Any])?["stopSpeaking"] as? Bool, stopFlag ?? false)
+            // Early Reply is its own strict operation, so prepare's schema stays the one above. — Claude Opus 5.6
+            let early = try await control.handle(HControlRequest(JSONSerialization.data(withJSONObject: ["version": 1, "id": UUID().uuidString,
+                "expiresAt": Date().timeIntervalSince1970 + 10, "operation": "notificationReply.allowEarlyReply",
+                "arguments": ["eventID": event.uuidString, "instance": f.coordinator.instance.uuidString]])))
+            XCTAssertEqual((early.result as? [String: Any])?["earlyReply"] as? Bool, flag == true && stopFlag == true)
             _ = try f.coordinator.cancel(event: event, instance: f.coordinator.instance, reason: "fixture")
             _ = try await f.coordinator.mediaReleased(event: event, instance: f.coordinator.instance, released: false)
             for bad in [1, "true"] as [Any] {

@@ -78,7 +78,7 @@ FEATURES = {
         "When a compatible notification arrives, Hey Mac keeps the reply tied to the conversation that sent it. A floating panel shows what you’re replying to.",
         ["Connect a compatible Codex notification speaker and reply client. Ordinary macOS notifications don’t provide a reply session.",
          "Open Commands on Home and enable Notification replies. Check listening and the notification settings.",
-         "When the panel offers Reply, say “Reply”, dictate, then say “Send reply” or “End reply” to submit. Use “Cancel reply” to discard a draft."],
+         "When the panel offers Reply, say “Reply” to stop the announcement and start your answer. Say “Send reply” or “End reply” to submit, or “Cancel reply” to discard it."],
         "During a Voice call, spoken reply capture is unavailable. With supported notifications, Shut up stops that announcement and closes the panel without sending anything.",
         ("Read the client requirements","https://github.com/EthanSK/hey-mac/blob/main/docs/notification-replies.md"),
         [("Reply","Listening","The draft belongs to the original chat."),("Cancel reply","Discarded","No reply is sent."),("Open chat","Original chat","Open the conversation that notified you.")]),

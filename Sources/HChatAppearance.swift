@@ -755,14 +755,21 @@ extension View {
     func hchatWell() -> some View { modifier(HChatWell()) }
 }
 
-// Ethan's two blue blobs travel clockwise while the notification waits for
-// an answer. Both use the same animation, half a turn apart. The compositor
-// runs the loop without a SwiftUI clock, even while the draft changes.
+// Ethan's two blue blobs turn back a little faster while sending. Both use
+// the same animation, half a turn apart, without a SwiftUI clock.
 struct ReplyOrbit: NSViewRepresentable {
     static let radius: CGFloat = 16
+    enum Motion {
+        case waiting, sending
+        var secondsPerLap: CFTimeInterval { self == .sending ? 4 : 4.8 }
+    }
     let dark: Bool
+    let motion: Motion
     func makeNSView(context: Context) -> Host { Host() }
-    func updateNSView(_ view: Host, context: Context) { view.setPalette(dark: dark) }
+    func updateNSView(_ view: Host, context: Context) {
+        view.setPalette(dark: dark)
+        view.setMotion(motion)
+    }
 
     // Distance along the rim in flipped view coordinates, starting just
     // after the top-left bend. The other half is its exact point reflection.
@@ -818,7 +825,9 @@ struct ReplyOrbit: NSViewRepresentable {
     final class Host: NSView {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        private let start = CACurrentMediaTime()
+        private var start = CACurrentMediaTime()
+        private var motion = Motion.waiting
+        private var renderedMotion: Motion?
         private let pair = [CAGradientLayer(), CAGradientLayer()]
         private var night: Bool?
         override init(frame: NSRect) {
@@ -840,10 +849,23 @@ struct ReplyOrbit: NSViewRepresentable {
             for blob in pair { blob.colors = colors }
         }
 
+        func setMotion(_ next: Motion, at now: CFTimeInterval = CACurrentMediaTime()) {
+            guard next != motion else { return }
+            // At ¼ of a clockwise lap we're ¾ around the reversed path.
+            // Retiming the whole pair keeps the gradient and mask together.
+            let duration = motion.secondsPerLap
+            let fraction = (now - start).truncatingRemainder(dividingBy: duration) / duration
+            start = now - (1 - fraction) * next.secondsPerLap
+            motion = next
+            needsLayout = true
+        }
+
         override func layout() {
             super.layout()
             let size = bounds.size
-            guard size != pair[0].bounds.size, min(size.width, size.height) > 2 * radius else { return }
+            guard size != pair[0].bounds.size || renderedMotion != motion,
+                  min(size.width, size.height) > 2 * radius else { return }
+            renderedMotion = motion
             let rim = Rim(size: size)
             // The first frame straddles two corners. Reuse the start time on
             // resize so opening the editor doesn't restart the animation.
@@ -851,13 +873,14 @@ struct ReplyOrbit: NSViewRepresentable {
             let startDistance: CGFloat = rim.length * 0.34
             let lap: CGFloat = 2 * rim.half
             let heads: [CGFloat] = (0...count).map { index in
-                let distance = lap * CGFloat(index % count) / CGFloat(count)
+                let step = motion == .sending ? count - index : index
+                let distance = lap * CGFloat(step % count) / CGFloat(count)
                 return startDistance + distance
             }
             func cycle(_ key: String, _ values: [Any]) -> CAKeyframeAnimation {
                 let animation = CAKeyframeAnimation(keyPath: key)
                 animation.values = values
-                animation.duration = 4.8
+                animation.duration = motion.secondsPerLap
                 animation.beginTime = start
                 animation.repeatCount = .infinity
                 return animation
@@ -907,7 +930,7 @@ private struct HChatSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     enum Kind { case canvas, sheet, panel }
     let kind: Kind
-    var pending = false
+    var orbit: ReplyOrbit.Motion?
     @State private var pointer = PassthroughSubject<CGPoint?, Never>()
     @State private var scroll = VoiceMargin.Scroll()
     @Environment(\.accessibilityReduceMotion) private var still
@@ -953,8 +976,8 @@ private struct HChatSurface: ViewModifier {
                         if kind == .canvas {
                             HallWalls(pointer: pointer, scroll: scroll, squares: !solid)
                         } else if kind == .panel {
-                            if pending && !still {
-                                ReplyOrbit(dark: scheme == .dark)
+                            if let orbit, !still {
+                                ReplyOrbit(dark: scheme == .dark, motion: orbit)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             } else {
                                 NotificationEdges()
@@ -984,8 +1007,8 @@ extension View {
         formStyle(HChatFormStyle()).modifier(HChatSurface(kind: .canvas))
     }
     func hchatSheet() -> some View { modifier(HChatSurface(kind: .sheet)) }
-    func hchatPanel(pending: Bool) -> some View {
-        modifier(HChatSurface(kind: .panel, pending: pending)).clipShape(RoundedRectangle(cornerRadius: ReplyOrbit.radius, style: .continuous))
+    func hchatPanel(orbit: ReplyOrbit.Motion?) -> some View {
+        modifier(HChatSurface(kind: .panel, orbit: orbit)).clipShape(RoundedRectangle(cornerRadius: ReplyOrbit.radius, style: .continuous))
     }
     func hchatRibbon() -> some View {
         self.font(.system(.body, design: .rounded).weight(.medium))

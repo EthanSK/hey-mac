@@ -29,6 +29,12 @@ extension HAgentControl {
                                              manualFinish: request.arguments["manualFinish"] as? Bool ?? false,
                                              stopSpeaking: request.arguments["stopSpeaking"] as? Bool ?? false, expiresAt: request.expires)
         }
+        // Separate from prepare on purpose: deployed clients reject unknown prepare fields but
+        // ignore an operation they do not know, so they keep the post-speech Reply. — Claude Opus 5.6
+        add("allowEarlyReply", fields: event) { request in
+            let ids = try request.notificationReplyIDs()
+            return try await replies.allowEarlyReply(event: ids.event, instance: ids.instance)
+        }
         add("audioStarted", fields: event.merging(["startedUptime": .number(0...1e12), "startedWall": .number(0...1e12)]) { $1 }) { request in
             let ids = try request.notificationReplyIDs()
             return try replies.audioStarted(event: ids.event, instance: ids.instance, uptime: request.number("startedUptime"), wall: request.number("startedWall"))

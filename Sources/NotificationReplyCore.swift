@@ -38,6 +38,9 @@ struct NotificationReplyCore {
         var finalized = false
         var processedThrough: Double?
         var utteranceStarts: Set<Int> = []
+        // Reply before or over the speech. The owner checks reply readiness again, since this
+        // phase may be open for Shut up alone. — Claude Opus 5.6
+        var beforeAudioEnd = false
     }
     enum ControlDecision { case allow, pending, reject }
     var approveSpokenControl: ((ControlCandidate) -> ControlDecision)?
@@ -213,6 +216,22 @@ struct NotificationReplyCore {
     private var stopSpeakingCandidate: CommandSpan?
     private var stopSpeakingPrefix: [TimedToken] = []
     private var rejectedStopSpeakingThrough: Double?
+    // Ethan: "they should start listening before like while you're speaking". Only a client that
+    // can stop its own speaker for an accepted Reply may allow this; every other attempt keeps the
+    // post-speech window above. — Claude Opus 5.6
+    private(set) var earlyReply = false
+    /// Reply was accepted before this speaker was known to have finished, so its owner must stop it.
+    private(set) var replyStartedEarly = false
+    private var earlyReplyPending = false
+    private var earlyReplyFinalize: Double?
+    // This attempt's own spoken words, kept only to tell the speaker's voice from Ethan's.
+    private var announcement: [String] = []
+    private var announcementWords: Set<String> = []
+    // The speaker's last word can land just after its exit time. This margin applies to possible
+    // echoes only, so an unrelated command is never delayed. Found by Codex. — Claude Opus 5.6
+    private static let speakerTail: Double = 0.25
+    // The speaker waits for allowEarlyReply before it launches, so nothing heard by then is its voice.
+    private var beforePlaybackThrough: Double?
 
     init(at now: Double, limits: Limits = .init(), commands: Commands = .init(), manualFinish: Bool = false, stopSpeaking: Bool = false, spokenInputAvailable: Bool = true, replyEnabled: Bool = true) {
         preparedAt = now; self.limits = limits; self.commands = commands; self.manualFinish = manualFinish
@@ -225,13 +244,15 @@ struct NotificationReplyCore {
         [.preparing, .announcing, .waiting, .composing, .releasing].contains(phase)
     }
     var releaseRequested: Bool { [.releasing, .cancelled, .unavailable, .queued, .delivered].contains(phase) }
-    var confirmingReply: Bool { phase == .waiting && startCandidate != nil }
+    var confirmingReply: Bool {
+        (phase == .waiting && startCandidate != nil) || (earlyReplyPending && [.preparing, .announcing, .waiting].contains(phase))
+    }
     // A complete, separate wake belongs to H Chat, not to an unaccepted Reply
     // prompt. Keep actual replies, pending Reply words and pre-exit speech owned.
     // Found and fixed by GPT-6.1 Sol. — GPT-6.1 Sol
     func canYieldUnclaimedSpeech(_ value: Recognition, now: Double) -> Bool {
         guard phase == .waiting, replyEnabled, spokenInputAvailable, !typedReply,
-              activation == nil, startCandidate == nil,
+              activation == nil, startCandidate == nil, !earlyReplyPending,
               let ended = opportunityAt, let first = value.words.first,
               let last = value.words.last, (0...value.words.count).contains(value.stableWords),
               first.start >= ended, last.end <= now + 0.05 else { return false }
@@ -259,6 +280,8 @@ struct NotificationReplyCore {
     }
     // Promise dismissal only while this attempt owns an eligible listener phase. — GPT-6.1 Sol
     var canSayReply: Bool { replyEnabled && spokenInputAvailable && !commands.replyForms.isEmpty }
+    /// Reply works right now, before or during this notification's speech. — Claude Opus 5.6
+    var canSayReplyEarly: Bool { earlyReply && canSayReply && [.preparing, .announcing].contains(phase) }
     var finishInstructions: String {
         if commands.cancelReplyForms.isEmpty { return "Say “\(Commands.endReplyPhrase)” to send." }
         return Commands.finishHint
@@ -280,7 +303,24 @@ struct NotificationReplyCore {
         return true
     }
 
+    /// The instance-bound client declares that its speaker stops for an accepted Reply. The same
+    /// attempt, listener and command forms stay in charge; nothing is accepted by this call. — Claude Opus 5.6
+    @discardableResult mutating func allowEarlyReply(announcement text: String, beforePlaybackThrough: Double? = nil) -> Bool {
+        if earlyReply { return true }
+        guard manualFinish, stopSpeaking, canSayReply, [.preparing, .announcing].contains(phase) else { return false }
+        announcement = Self.tokens(text).map(\.word)
+        announcementWords = Set(announcement)
+        earlyReply = true
+        if phase == .preparing { self.beforePlaybackThrough = beforePlaybackThrough }
+        return true
+    }
+
     mutating func audioStarted(at time: Double? = nil) {
+        // An early Reply already owns this attempt. The speaker's late facts only date its voice. — Claude Opus 5.6
+        if replyStartedEarly, phase == .composing {
+            if announcementStartedAt == nil { announcementStartedAt = time ?? preparedAt }
+            return
+        }
         guard phase == .preparing else { return }
         announcementStartedAt = time ?? preparedAt
         phase = .announcing
@@ -294,6 +334,11 @@ struct NotificationReplyCore {
         } else if phase == .preparing { ownerSeenAt = time }
     }
     mutating func audioEnded(at time: Double, completed: Bool, now: Double) {
+        // Stopping the speaker for an accepted Reply is the expected incomplete ending. — Claude Opus 5.6
+        if replyStartedEarly, phase == .composing {
+            if audioEndedAt == nil, time.isFinite { audioEndedAt = min(time, now); evaluate(now: now) }
+            return
+        }
         guard phase == .preparing || phase == .announcing else { return }
         // Keep an already-heard pending control for its native final. After audio exit
         // it can dismiss the panel, but cannot claim it stopped the completed child. — GPT-6.1 Sol
@@ -469,7 +514,9 @@ struct NotificationReplyCore {
     // Terminal records keep their outcome, not the active attempt's compiled dictionary or word spans. — GPT-6.1 Sol
     private mutating func retireRecognition(clearCommands: Bool = true) {
         typedDraft = nil
-        if clearCommands { commands = Self.retiredCommands }; batches.removeAll(); activation = nil; finalizeThrough = nil
+        if clearCommands { commands = Self.retiredCommands; announcement.removeAll(); announcementWords.removeAll() }
+        earlyReplyPending = false
+        batches.removeAll(); activation = nil; finalizeThrough = nil
         startCandidate = nil; startCandidatePrefix.removeAll(); startCandidateSeenAt = nil
         endCandidatePrefix.removeAll(); endCandidate = nil; endCandidateSeenAt = nil
         stopSpeakingCandidate = nil; stopSpeakingPrefix.removeAll(); rejectedStopSpeakingThrough = nil
@@ -480,8 +527,10 @@ struct NotificationReplyCore {
         if [.announcing, .waiting, .composing].contains(phase) {
             evaluateStopSpeaking(in: all, now: now)
             if !releaseRequested { evaluateOpenChat(in: all, now: now) }
-            if phase == .announcing || releaseRequested || typedReply || !replyEnabled { return }
+            if releaseRequested || typedReply || !replyEnabled { return }
         }
+        if earlyReply, replyEnabled, [.preparing, .announcing, .waiting].contains(phase) { evaluateEarlyReply(in: all, now: now) }
+        if phase == .announcing { return }
         if phase == .waiting, let ended = opportunityAt {
             if let candidate = startCandidate {
                 guard let current = currentTimedSpan(candidate, in: all), isContiguous(current),
@@ -508,6 +557,10 @@ struct NotificationReplyCore {
                 let standalone = previous.map { Self.fillers.contains($0.text) || word.start - $0.end >= 0.25 } ?? true
                 guard standalone else { continue }
                 guard let span = replySpan(in: all, at: index) else { continue }
+                // The early check may have just refused this as the speaker's own last word. It must
+                // not come back in through the ordinary window. Found by Codex. — Claude Opus 5.6
+                if earlyReply, audioEndedAt != nil, word.start < ended + Self.speakerTail,
+                   !isUsersVoice(span, at: index, in: all, now: now) { continue }
                 if span.tokens.allSatisfy({ $0.stable || $0.confirmedStart }) {
                     let decision = spokenControlDecision(.reply, span: span, in: all)
                     if decision == .reject {
@@ -521,11 +574,7 @@ struct NotificationReplyCore {
                         continue
                     }
                     guard decision == .allow else { break }
-                    activation = span; acceptedAt = span.last.word.end
-                    acceptedControls.insert(.reply)
-                    phase = .composing; finalizeThrough = nil
-                    if manualFinish { ownerSeenAt = now }
-                    startCandidate = nil; startCandidatePrefix.removeAll(); startCandidateSeenAt = nil
+                    startReply(span, now: now)
                 } else {
                     if startCandidate == nil {
                         startCandidate = span; startCandidateSeenAt = now; startCandidatePrefix = startPrefix(through: span, in: all, since: ended - 0.05)
@@ -573,7 +622,7 @@ struct NotificationReplyCore {
             let cancelling = commands.matchesCancel(words)
             guard cancelling || commands.matchesEnd(words), isContiguous(span),
                   manualFinish || first.word.start <= accepted + limits.replySeconds else { continue }
-            guard finishContextAllowed(span, in: content) else { continue }
+            guard finishContextAllowed(span, in: content), !isSpeakerTail(span) else { continue }
             if span.tokens.allSatisfy(\.stable) {
                 let decision = spokenControlDecision(cancelling ? .cancel : .end, span: span, in: all)
                 if decision == .reject { continue }
@@ -594,6 +643,141 @@ struct NotificationReplyCore {
         endCandidate = nil; endCandidateSeenAt = nil; endCandidatePrefix.removeAll()
     }
 
+    // Extraction of the existing acceptance, shared by the early and post-speech windows. — Claude Opus 5.6
+    private mutating func startReply(_ span: CommandSpan, now: Double) {
+        activation = span; acceptedAt = span.last.word.end
+        acceptedControls.insert(.reply)
+        phase = .composing; finalizeThrough = nil
+        if manualFinish { ownerSeenAt = now }
+        startCandidate = nil; startCandidatePrefix.removeAll(); startCandidateSeenAt = nil
+        earlyReplyPending = false
+    }
+
+    // Ethan answers from the panel while the speaker is still talking. This accepts Reply before or
+    // over the speech, including when its native final lands after the speaker exits. Accepting
+    // silences the speaker, so these words must be natively final, like Shut up. An uncertain or
+    // refused one is only ignored: the ordinary window after the speech is never spent. — Claude Opus 5.6
+    private mutating func evaluateEarlyReply(in all: [TimedToken], now: Double) {
+        earlyReplyPending = false
+        // Withdraw only this Reply's own final request, so a revised word leaves none behind.
+        if let own = earlyReplyFinalize, finalizeThrough == own { finalizeThrough = nil }
+        earlyReplyFinalize = nil
+        for index in all.indices {
+            // A visual prompt follows no speech, so its own window starts exactly at the prompt.
+            guard opportunityAt.map({ all[index].word.start < $0 + (audioEndedAt == nil ? 0 : Self.speakerTail) }) ?? true,
+                  let span = replySpan(in: all, at: index),
+                  span.first.word.start >= preparedAt - 0.05, span.last.word.end <= now + 0.05,
+                  span.last.word.end >= now - Limits.controlFreshnessSeconds else { continue }
+            let previous = index > 0 ? all[index - 1].word : nil
+            let standalone = previous.map {
+                Self.fillers.contains($0.text) || span.first.word.start - $0.end >= 0.25
+            } ?? true
+            guard standalone || interruptsAnnouncement(span, at: index, in: all) else { continue }
+            guard isUsersVoice(span, at: index, in: all, now: now) else { continue }
+            guard span.tokens.allSatisfy(\.stable) else {
+                earlyReplyPending = true
+                let through = max(finalizeThrough ?? -.infinity, span.last.word.end + 0.15)
+                finalizeThrough = through; earlyReplyFinalize = through
+                return
+            }
+            switch spokenControlDecision(.reply, span: span, in: all) {
+            case .reject: continue
+            case .pending: earlyReplyPending = true; return
+            case .allow:
+                if phase != .waiting {
+                    replyStartedEarly = true; opportunityAt = span.last.word.end
+                }
+                // Reply is the newer request; an unfinished Shut up before it is no longer pending.
+                stopSpeakingCandidate = nil; stopSpeakingPrefix.removeAll()
+                startReply(span, now: now)
+                return
+            }
+        }
+    }
+
+    // Over the speech there is no pause before Reply: the speaker's word runs straight into it.
+    // Accept that, but not Ethan's own sentence, such as "I should reply". — Claude Opus 5.6
+    private func interruptsAnnouncement(_ span: CommandSpan, at index: Int, in all: [TimedToken]) -> Bool {
+        guard let started = announcementStartedAt, index > 0 else { return false }
+        let previous = all[index - 1].word
+        guard previous.end > started, audioEndedAt.map({ previous.start < $0 }) ?? true,
+              !Self.negations.contains(previous.text),
+              announcementWords.contains(previous.text) || !Self.leadIns.contains(previous.text) else { return false }
+        // "Cancel reply" said over the speech is not a request to start one.
+        let end = index + span.tokens.count
+        for count in commands.endWordCounts where count > span.tokens.count && count <= end {
+            let words = all[(end - count)..<end].map { $0.word.text }
+            if !announcementWords.contains(words[0]), commands.matchesEnd(words) || commands.matchesCancel(words) { return false }
+        }
+        return all[max(0, index - 4)..<index].contains { $0.word.end > started && announcementWords.contains($0.word.text) }
+    }
+
+    // The microphone also hears the speaker. If its text has this control, or words easily misheard
+    // as it, require heard neighbors that its text does not have there. Unknown means not yet. An
+    // attempt without early Reply keeps no text here, so its controls stay literal. — Claude Opus 5.6
+    private func isUsersVoice(_ span: CommandSpan, at index: Int, in all: [TimedToken], now: Double) -> Bool {
+        let form = span.tokens.map { $0.word.text }
+        if let beforePlaybackThrough, span.last.word.end <= beforePlaybackThrough { return true }
+        if let started = announcementStartedAt {
+            if span.last.word.end <= started { return true }
+            if let ended = audioEndedAt, span.first.word.start >= ended + Self.speakerTail { return true }
+        } else if opportunityAt != nil || now - span.last.word.end >= limits.confirmationSeconds {
+            // The visual prompt had no speech. Otherwise a start this old would have been reported.
+            return true
+        }
+        guard form.count <= announcement.count else { return true }
+        let places = (0...(announcement.count - form.count)).filter { place in
+            zip(form, announcement[place...]).allSatisfy { Self.soundsLike($0, $1) }
+        }
+        guard !places.isEmpty else { return true }
+        let since = announcementStartedAt ?? preparedAt, next = index + form.count
+        // A fresh "Reply yes" cannot prove that the speaker's earlier "Reply"
+        // was the user. Only adjacent, confirmed words can disambiguate it. — Codex
+        var first = index, last = next
+        while first > 0, index - first < 2, all[first - 1].word.end > since,
+              all[first - 1].stable, all[first].word.start - all[first - 1].word.end < 0.25 {
+            first -= 1
+        }
+        while last < all.count, last - next < 2, all[last].stable,
+              all[last].word.start - all[last - 1].word.end < 0.25 {
+            last += 1
+        }
+        let before = all[first..<index].map { $0.word.text }
+        let after = all[next..<last].map { $0.word.text }
+        guard !after.isEmpty, before.count + after.count >= 2 else { return false }
+        return places.allSatisfy { place in
+            let end = place + form.count
+            return Set(announcement[max(0, place - 2)..<place]).isDisjoint(with: before)
+                && Set(announcement[end..<min(announcement.count, end + 2)]).isDisjoint(with: after)
+        }
+    }
+
+    // The speaker may finish a word or two after an early Reply. Its own words must not send,
+    // discard or navigate that reply. A lost exit fact still ends at the speech limit. — Claude Opus 5.6
+    private func isSpeakerTail(_ span: CommandSpan) -> Bool {
+        guard earlyReply, phase == .composing, announcementWords.contains(span.last.word.text),
+              span.last.word.end > (announcementStartedAt ?? preparedAt),
+              let through = audioEndedAt.map({ $0 + Self.speakerTail }) ?? announcementStartedAt.map({ $0 + Self.maxAnnouncementSeconds })
+        else { return false }
+        return span.first.word.start < through
+    }
+
+    private static func soundsLike(_ heard: String, _ spoken: String) -> Bool {
+        if heard == spoken { return true }
+        if heard.count >= 4, spoken.count >= 4, heard.prefix(4) == spoken.prefix(4) { return true }
+        let left = Array(heard), right = Array(spoken), allowed = max(left.count, right.count) / 3
+        guard allowed > 0, abs(left.count - right.count) <= allowed else { return false }
+        var row = Array(0...right.count)
+        for i in left.indices {
+            var diagonal = row[0]; row[0] = i + 1
+            for j in right.indices {
+                let cost = min(row[j] + 1, row[j + 1] + 1, diagonal + (left[i] == right[j] ? 0 : 1))
+                diagonal = row[j + 1]; row[j + 1] = cost
+            }
+        }
+        return row[right.count] <= allowed
+    }
+
     // Navigation uses the panel's existing original-chat action. It neither closes the panel nor
     // submits/rewrites a reply; its command words stay out of a spoken draft. — GPT-6.1 Sol
     private mutating func evaluateOpenChat(in all: [TimedToken], now: Double) {
@@ -603,7 +787,8 @@ struct NotificationReplyCore {
                 let span = CommandSpan(tokens: Array(all[first..<(first + form.count)]))
                 guard span.first.word.start >= since - 0.05, span.first.word.start > openedChatThrough,
                       span.last.word.end <= now + 0.05, span.tokens.map({ $0.word.text }) == form,
-                      isContiguous(span) else { continue }
+                      isContiguous(span), !isSpeakerTail(span),
+                      phase == .composing || isUsersVoice(span, at: first, in: all, now: now) else { continue }
                 guard span.tokens.allSatisfy(\.stable) else {
                     finalizeThrough = span.last.word.end + 0.15
                     continue
@@ -618,7 +803,8 @@ struct NotificationReplyCore {
 
     /// The selected listener owns this notification control before ambient Voice commands.
     /// Native stable words and the same timed occurrence are required; surrounding prose is
-    /// literal, like the other commands. Stored announcement text cannot identify a speaker.
+    /// literal, like the other commands. Stored announcement text cannot identify a speaker;
+    /// only an early-Reply attempt also refuses its own readout's words (isUsersVoice).
     /// After actual audio exit this is ordinary unsent dismissal, not a playback-stop proof. — GPT-6.1 Sol
     private mutating func evaluateStopSpeaking(in all: [TimedToken], now: Double) {
         let announcing = phase == .announcing
@@ -648,6 +834,7 @@ struct NotificationReplyCore {
                 guard commands.matchesStopSpeaking(words),
                       span.first.word.start >= since - 0.05, span.last.word.end <= now + 0.05,
                       rejectedStopSpeakingThrough.map({ span.first.word.start > $0 + 0.05 }) ?? true,
+                      !isSpeakerTail(span), phase == .composing || isUsersVoice(span, at: index, in: all, now: now),
                       isContiguous(span), zip(span.tokens, span.tokens.dropFirst()).allSatisfy({ $1.word.start >= $0.word.start }) else { continue }
                 if span.tokens.allSatisfy(\.stable) {
                     switch spokenControlDecision(.stop, span: span, in: all) {
@@ -688,7 +875,8 @@ struct NotificationReplyCore {
         return approveSpokenControl(.init(control: control, text: text, range: first..<(last + 1),
             words: all.map(\.word), context: span.first.position.batch, identity: identity,
             confirmationSeconds: limits.confirmationSeconds,
-            finalized: batches.last?.utteranceEnded == true, processedThrough: processedThrough, utteranceStarts: starts))
+            finalized: batches.last?.utteranceEnded == true, processedThrough: processedThrough, utteranceStarts: starts,
+            beforeAudioEnd: control == .reply && [.preparing, .announcing].contains(phase)))
     }
 
     private func replySpan(in all: [TimedToken], at index: Int) -> CommandSpan? {
@@ -934,4 +1122,8 @@ struct NotificationReplyCore {
     }
     private static let fillers: Set<String> = ["um", "umm", "uh", "uhh", "er", "erm", "hmm", "mm", "ok", "okay", "so", "oh", "right", "well"]
     private static let hesitations: Set<String> = ["um", "umm", "uh", "uhh", "er", "erm"]
+    private static let negations: Set<String> = ["not", "never", "t", "no"]
+    // Words that make a following "reply" part of Ethan's own sentence rather than a command.
+    private static let leadIns: Set<String> = ["to", "i", "you", "we", "they", "he", "she", "ll", "d", "will", "would", "can", "could",
+        "should", "must", "might", "may", "did", "a", "the", "my", "your", "his", "her", "our", "their", "this", "that", "any", "say", "saying", "said"]
 }
