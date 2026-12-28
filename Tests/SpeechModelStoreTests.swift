@@ -262,6 +262,36 @@ private func succeeded(_ result: Result<URL, Error>) -> Bool {
             check(store.location(for: "parakeet320") == nil && store.location(for: "parakeet160") == nil, "Optional models start missing")
             check(store.location(for: "appleLocal") == nil, "Apple Speech has no app files")
         }
+        do { // Cold start and a later staged app must load the same pinned files.
+            let workspace = Workspace(base), store = workspace.store(catalog)
+            let id = "nemotron560", source = store.location(for: id)!.directory
+            let directory = try! store.recognitionDirectory(for: id, source: source)
+            let asset = catalog.assets[id]!
+            check(directory == store.cacheDirectory(for: asset), "Use the revision path on APFS")
+            let marker = directory.appendingPathComponent("tokenizer.json")
+            let original = try! FileManager.default.attributesOfItem(atPath: marker.path)[.systemFileNumber] as! NSNumber
+            let staged = Workspace(base)
+            let replacement = SpeechModelStore(catalog: catalog, bundleRoot: staged.bundle, cacheRoot: workspace.cache)
+            let incoming = staged.bundle.appendingPathComponent(id, isDirectory: true)
+            Fixture.write(Fixture.nemotron, into: incoming)
+            let second = try! replacement.recognitionDirectory(for: id, source: incoming)
+            let reused = try! FileManager.default.attributesOfItem(atPath: marker.path)[.systemFileNumber] as! NSNumber
+            check(second == directory && original == reused, "Same file survives a change of app location")
+            check(store.location(for: id)?.source == .bundled, "The offline bundle remains the source")
+            check((try! store.recognitionDirectory(for: id, source: incoming)) == incoming, "Leave fixture overrides alone")
+            check((try! store.recognitionDirectory(for: "parakeet320", source: source)) == source, "Leave optional models alone")
+            try! bytes("[]").write(to: marker)
+            check((try! replacement.recognitionDirectory(for: id, source: incoming)) == incoming, "Same-size damage falls back to the bundle")
+            check((try! Data(contentsOf: marker)) == bytes("[]"), "Never replace another process's files")
+            check(workspace.leftovers().isEmpty, "No staging folders retained")
+        }
+        do {
+            let workspace = Workspace(base), store = workspace.store(catalog)
+            let id = "nemotron560", source = store.location(for: id)!.directory
+            try! FileManager.default.createSymbolicLink(at: workspace.cache.deletingLastPathComponent(),
+                                                       withDestinationURL: workspace.bundle)
+            check((try! store.recognitionDirectory(for: id, source: source)) == source, "Never publish through a linked support path")
+        }
         do { // A damaged or linked bundled file is not trusted.
             let workspace = Workspace(base), store = workspace.store(catalog)
             let tokenizer = workspace.bundle.appendingPathComponent("nemotron560/tokenizer.json")

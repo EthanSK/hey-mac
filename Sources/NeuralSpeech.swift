@@ -81,6 +81,7 @@ actor NeuralSpeech: SpeechBackend {
         await NeuralPlan.shared.remember(directory: directory, encoder: model.encoderPath, share: share)
     }
     private let configuration: MLModelConfiguration
+    private let modelStore: SpeechModelStore?
     private let manager: StreamingEouAsrManager?
     private let nemotron: StreamingNemotronAsrManager?
     private let multilingual: StreamingNemotronMultilingualAsrManager?
@@ -97,8 +98,9 @@ actor NeuralSpeech: SpeechBackend {
     private var fedSamples = 0
     private var resetAfterNotificationCommand = false
 
-    init(model: SpeechModel = .defaultModel) {
+    init(model: SpeechModel = .defaultModel, store: SpeechModelStore? = .live) {
         self.model = model
+        self.modelStore = store
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuAndNeuralEngine
         self.configuration = configuration
@@ -115,11 +117,13 @@ actor NeuralSpeech: SpeechBackend {
             catch { await self.close(); throw error }
         }
     }
-    private func loadAndPrime(directory: URL) async throws -> Double {
+    private func loadAndPrime(directory source: URL) async throws -> Double {
         guard MLComputeDevice.allComputeDevices.contains(where: { if case .neuralEngine = $0 { return true }; return false }) else {
             throw BridgeError.message("Neural Engine isn't available. Local listening stays off.")
         }
-        let share = try await NeuralPlan.shared.check(directory: directory, encoder: model.encoderPath)
+        let directory = try modelStore?.recognitionDirectory(for: model.rawValue, source: source) ?? source
+        try Task.checkCancellation()
+        let share = try await NeuralPlan.shared.check(directory: directory, encoder: model.encoderPath, source: source)
         try Task.checkCancellation()
         if let manager { try await manager.loadModels(from: directory) }
         if let nemotron { try await nemotron.loadModels(from: directory) }
@@ -370,9 +374,12 @@ private actor NeuralPlan {
     func remember(directory: URL, encoder: String, share: Double) {
         shares[directory.appendingPathComponent(encoder)] = share
     }
-    func check(directory: URL, encoder: String) async throws -> Double {
+    func check(directory: URL, encoder: String, source: URL) async throws -> Double {
         let modelURL = directory.appendingPathComponent(encoder)
-        if let share = shares[modelURL] { return share }
+        // Keep the handoff's logical key while loading the plan and the recogniser
+        // from the same verified files. — GPT-6.3 Astra
+        let key = source.appendingPathComponent(encoder)
+        if let share = shares[key] { return share }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuAndNeuralEngine
         let plan = try await MLComputePlan.load(contentsOf: modelURL, configuration: configuration)
@@ -392,7 +399,7 @@ private actor NeuralPlan {
             throw BridgeError.message("Core ML hasn't assigned most encoder work to Neural Engine. Local listening stays off.")
         }
         let share = ane / (ane + other)
-        shares[modelURL] = share
+        shares[key] = share
         return share
     }
 }

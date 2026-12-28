@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 // Where each pinned speech model's files are and whether recognition may use them.
@@ -55,6 +56,60 @@ struct SpeechModelStore: Sendable {
         guard let receipt = Self.receipt(in: cached), receipt.matches(asset),
               let measured = try? Self.sizesOnDisk(asset, in: cached), measured == receipt.sizes else { return nil }
         return Location(directory: cached, source: .downloaded)
+    }
+
+    // Ethan wants updates to reuse the recogniser's model. Core ML specialises on
+    // load, keyed in part by path. Even a normal replacement can invalidate the
+    // bundled path. Both the app and the staged worker use our existing revision
+    // store. The signed catalog remains authoritative. The derived files are APFS
+    // clones, never network downloads or another editable source. If cloning is
+    // unavailable, keep offline listening via the original signed bundle.
+    // (Codex task: 01a2bd47-64d3-77d0-904d-98fd60ed71b2) — GPT-6.3 Astra
+    func recognitionDirectory(for id: String, source: URL) throws -> URL {
+        guard catalog.bundled.contains(id), let asset = catalog.assets[id],
+              let bundleRoot, source.standardizedFileURL == bundleRoot
+                .appendingPathComponent(id, isDirectory: true).standardizedFileURL else { return source }
+        let destination = cacheDirectory(for: asset)
+        let parent = destination.deletingLastPathComponent()
+        let files = FileManager.default
+        func verified() throws -> Bool {
+            guard Self.isRealDirectory(destination),
+                  let receipt = Self.receipt(in: destination), receipt.matches(asset) else { return false }
+            return try Self.verify(asset, in: destination) == receipt.sizes
+        }
+        do {
+            try Task.checkCancellation()
+            try Self.ensureDirectory(cacheRoot.deletingLastPathComponent())
+            try Self.ensureDirectory(cacheRoot)
+            try Self.ensureDirectory(parent)
+            if Self.type(destination) != nil {
+                // Never replace an existing download or a revision another process uses.
+                return try verified() ? destination : source
+            }
+            _ = try Self.sizesOnDisk(asset, in: source)
+            let staging = try makeStaging()
+            defer { try? files.removeItem(at: staging) }
+            for path in asset.paths {
+                try Task.checkCancellation()
+                let target = staging.appendingPathComponent(path)
+                try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                guard clonefile(source.appendingPathComponent(path).path, target.path, UInt32(CLONE_NOFOLLOW)) == 0
+                else { return source }
+            }
+            let sizes = try Self.verify(asset, in: staging)
+            let receipt = SpeechModelReceipt(asset: asset, sizes: sizes)
+            try JSONEncoder().encode(receipt).write(to: staging.appendingPathComponent(Self.receiptName), options: .atomic)
+            try Task.checkCancellation()
+            // Publish only a complete revision. A racing helper can win. Never
+            // evict an older revision during an update that could still roll back.
+            if renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return destination }
+            return try verified() ? destination : source
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return source
+        }
     }
 
     // Exact sizes of every pinned file, refusing symlinks and anything not a regular file or folder.

@@ -50,7 +50,7 @@ enum WarmSpeechWorker {
         let store = SpeechModelStore(catalog: candidate.catalog,
             bundleRoot: candidate.bundle.appendingPathComponent("Contents/Resources/LocalSpeech", isDirectory: true),
             cacheRoot: AppPaths.support.appendingPathComponent("SpeechModels", isDirectory: true))
-        let backend = NeuralSpeech(model: model)
+        let backend = NeuralSpeech(model: model, store: store)
         let replacement = try WarmSpeechPeer.codeRequirement(hash: candidate.codeHash)
         let hash = candidate.codeHash.map { String(format: "%02x", $0) }.joined()
         let service = WarmSpeechService(selection: request.selection, bootstrap: bootstrap, root: root,
