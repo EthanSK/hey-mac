@@ -2907,6 +2907,57 @@ import XCTest
         await model.notificationReplies.shutdown()
     }
 
+    func testClayUsesTheOriginalTimedPlayCommands() async throws {
+        let effects = Effects(), model = try model(effects, timing: true)
+        var runs = [String]()
+        XCTAssertTrue(model.recordCommandFixtureDispatch { action, _, _ in runs.append(action) })
+        let feedback = try XCTUnwrap(model.armCommandFixtureIsolation())
+        model.commandFixtureRunningModel(.nemotron560)
+        model.similarPhrases = true
+        let inventory = model.commandInventory(settingsRevision: "fixture")
+        func hear(_ speech: String, expecting slot: PhraseSlot? = nil) async throws {
+            runs.removeAll()
+            let count = feedback.startCues.count
+            let now = Diagnostics.now
+            let spans: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
+                (word, 1 + Double(i) * 0.14, 1.12 + Double(i) * 0.14)
+            }
+            let end = try XCTUnwrap(spans.last).end
+            XCTAssertTrue(model.commandFixtureFrame(speech, reset: true, timings: spans,
+                capturedAt: now, inputAudioTime: end, liveDeadline: now + 3, audioTime: end))
+            XCTAssertTrue(runs.isEmpty, "Wait for the usual gap after \(speech)")
+            for _ in 0..<2 {
+                XCTAssertTrue(model.commandFixtureFrame(speech, timings: spans, finalized: true,
+                    capturedAt: now, inputAudioTime: end + 0.5, liveDeadline: now + 3, audioTime: end + 0.5))
+            }
+            await model.commandFixtureEndingTask?.value
+            XCTAssertEqual(runs, slot.map { [$0.rawValue] } ?? [], speech)
+            XCTAssertEqual(feedback.startCues.dropFirst(count).map(\.cue),
+                           slot.map { [$0 == .playVideoPhrase ? "VideoPlayed" : "MusicPlay"] } ?? [], speech)
+        }
+        for (slot, word) in [(PhraseSlot.playVideoPhrase, "Clay video"), (.playMusicPhrase, "Clay music")] {
+            let row = try XCTUnwrap(inventory.rows.first { $0.id == slot.rawValue }?.phrases.first)
+            XCTAssertTrue(row.configuredSpellings.contains(word))
+            XCTAssertTrue(row.effectiveSpellings.contains(word))
+            try await hear(word, expecting: slot)
+            try await hear(word.replacingOccurrences(of: "Clay", with: "clay the"), expecting: slot)
+            try await hear(word + " collection")
+            model.similarPhrases = false
+            try await hear(word)
+            try await hear(slot.defaultText, expecting: slot)
+            model.similarPhrases = true
+            let command = try XCTUnwrap(HomeCommand.containing(slot))
+            model.setCommandEnabled(false, command: command)
+            try await hear(word)
+            model.setCommandEnabled(true, command: command)
+        }
+        for speech in ["Clay", "Clay model", "Display video", "Replay music", "Clay musical"] {
+            try await hear(speech)
+        }
+        XCTAssertEqual(effects.mediaPairs, 0)
+        _ = await model.commandFixtureTeardown()
+    }
+
     func testPaulsMusicSpellingFollowsTheTimedPauseCommand() async throws {
         let effects = Effects(), model = try model(effects, timing: true)
         var runs = [String]()

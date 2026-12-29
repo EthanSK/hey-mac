@@ -95,6 +95,55 @@ import Foundation
         let stockRows = Dictionary(uniqueKeysWithValues: PhraseSlot.allCases.map { ($0, [$0.defaultText] + (aliases[$0] ?? [])) })
         let active = PhraseConfiguration(rows: stockRows)
         let configured = PhraseDictionaries(savedByTrigger: [:], active: active)
+        check(PhraseSlot.claySpellings(for: ["Play podcast", "Play the podcast", "Please PLAY episode", "Play",
+                                             "Replay podcast", "Display podcast", "Playlist", "Player", "Playing music"])
+                == ["Clay podcast", "Clay the podcast", "please clay episode"],
+              "Future complete Play phrases generate only whole-word spellings")
+        for (slot, variants) in [(PhraseSlot.playVideoPhrase, ["Clay video", "Clay the video", "Clay this video", "Clay vid", "Clay a video"]),
+                                 (.playMusicPhrase, ["Clay music", "Clay the music"])] {
+            let primary = slot.defaultText
+            let stock = slot.stockSpellings(for: primary, in: active)
+            func match(_ phrase: String, _ dict: PhraseDictionaries, similar: Bool = true) -> PhraseMatcher.MatchKind? {
+                PhrasePattern(slot: slot, text: primary, similar: similar, dictionaries: dict).kind(for: phrase)
+            }
+            for variant in variants {
+                check(stock.filter { PhraseList.key($0) == PhraseList.key(variant) }.count == 1, "One visible stock spelling for \(variant)")
+                check(match(variant, configured) == .dictionary && match(variant, configured, similar: false) == nil, "Editable spelling: \(variant)")
+            }
+            for invalid in ["Clay", "Clayful music", "Display video", "Replay music", "Clays video", "Clay model", "Clay videoscope"] {
+                check(match(invalid, configured) == nil, "No broadened match for \(invalid)")
+            }
+            for saved in [[], ["Start my track"], stock.filter { !($0.lowercased().contains("clay")) }] {
+                let edited = PhraseDictionaries(savedByTrigger: [slot.rawValue: saved], active: active)
+                check(match(variants[0], edited) == nil && match(primary, edited) == .exact, "A saved list replaces all stock spellings")
+                for item in saved { check(match(item, edited) == .dictionary, "Kept \(item)") }
+            }
+            let claimed = PhraseDictionaries(savedByTrigger: [:], active: active, literalPhrases: [variants[0]])
+            check(match(variants[0], claimed) == nil && match(variants[1], claimed) == .dictionary, "Exact custom claims only remove the conflicting spelling")
+            let competing = PhraseDictionaries(savedByTrigger: [PhraseSlot.nextTrackPhrase.rawValue: [variants[0]]], active: active)
+            check(match(variants[0], competing) == nil, "Saved spellings for another command take precedence")
+            let custom = PhraseConfiguration(rows: [slot: ["Play my station"]])
+            let personal = PhraseDictionaries(savedByTrigger: [:], active: custom)
+            check(slot.stockSpellings(for: "Play my station").isEmpty && match(variants[0], personal) == nil,
+                  "No automatic change to private triggers or deleted rows")
+        }
+        do {
+            // Upgrades pick up new stock forms without another migration or saving a
+            // local copy of the dictionary. Preserve an explicit deletion on the same install.
+            let key = "phraseDictionaries"
+            let original = [PhraseSlot.playMusicPhrase.rawValue: [String]()]
+            stockDefaults.set(original, forKey: key)
+            PhraseList.seedDefaults(in: stockDefaults)
+            let saved = stockDefaults.dictionary(forKey: key) as? [String: [String]]
+            check(saved == original, "No saved spelling changes on upgrade")
+            let upgrade = PhraseDictionaries(savedByTrigger: saved ?? [:], active: active)
+            for slot in [PhraseSlot.playVideoPhrase, .playMusicPhrase] {
+                let pattern = PhrasePattern(slot: slot, text: slot.defaultText, similar: true, dictionaries: upgrade)
+                check(pattern.kind(for: slot == .playVideoPhrase ? "Clay video" : "Clay music")
+                      == (slot == .playVideoPhrase ? .dictionary : nil), "Only inherited defaults gain Clay after upgrade")
+            }
+            stockDefaults.removeObject(forKey: key)
+        }
         // New commands need an explicit spelling decision. Left still requires "half";
         // Full already has Fullscreen / Full screen. Avoid guesses like "left have" or "fool".
         let exactOnlyDefaults: Set<PhraseSlot> = [.leftHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .backPhrase, .outputVolumePhrase]

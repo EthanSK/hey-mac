@@ -371,6 +371,17 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     func addedStockSpellings(for text: String) -> [String] {
         Self.stockSpellingAdditions[self]?[PhraseList.key(text)] ?? []
     }
+    // Ethan's “Clay video” and “Clay music” apply to any shipped Play command.
+    // Derive complete spellings, never a substitution in dictation or a bare “Clay”.
+    static func claySpellings(for phrases: [String]) -> [String] {
+        phrases.compactMap { phrase in
+            let words = PhraseMatcher.words(phrase)
+            guard words.contains("play"), words.contains(where: { $0 != "play" }) else { return nil }
+            return words.enumerated().map { index, word in
+                word == "play" ? (index == 0 ? "Clay" : "clay") : word
+            }.joined(separator: " ")
+        }
+    }
     // Literal recognition forms keyed to shipped trigger text. A row must exist in the
     // current configuration before its forms participate, and deleting it stays effective.
     private static let stockSpellingAdditions: [Self: [String: [String]]] = {
@@ -497,7 +508,24 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         // Voice speaker channel. Keep it in Unshush's editable spelling owner. — GPT-6.1 Sol
         rows[.unsilencePhrase, default: [:]]["Unshush", default: []] +=
             ["Unshut up", "Un shut up", "U N shut up"] + PhraseMatcher.dePrefixes.map { $0 + " shut up" }
-        return rows.mapValues { forms in Dictionary(uniqueKeysWithValues: forms.map { (PhraseList.key($0.key), $0.value) }) }
+        // Compute once from the shipped triggers, their aliases and spelling lists.
+        // The normal dictionary owner handles new installs, upgrades and saved overrides.
+        var result = rows.mapValues { forms in Dictionary(uniqueKeysWithValues: forms.map { (PhraseList.key($0.key), $0.value) }) }
+        var triggers = Self.allCases.map { ($0, $0.defaultText) }
+        for batch in PhraseList.shippedBatches {
+            for (slot, aliases) in batch.additions {
+                triggers += aliases.map { (slot, $0) }
+            }
+        }
+        for (slot, phrase) in triggers {
+            let key = PhraseList.key(phrase)
+            let stock = result[slot]?[key] ?? []
+            let clay = claySpellings(for: [phrase] + stock)
+            guard !clay.isEmpty else { continue }
+            let legacy = PhraseMatcher.knownSpellings(for: phrase, similar: true, ending: slot.ending).dropFirst()
+            result[slot, default: [:]][key] = stock + clay + claySpellings(for: Array(legacy))
+        }
+        return result
     }()
     func savedValue(in defaults: UserDefaults = .standard) -> String {
         guard let saved = defaults.string(forKey: rawValue) else { return defaultText }
@@ -870,18 +898,8 @@ enum PhraseList {
         }
         if original != dictionaries { defaults.set(dictionaries, forKey: "phraseDictionaries") }
     }
-    // Store each batch once. A deleted row stays deleted when a later version adds defaults.
-    // Returns the Chat audio split's refused pairs (OI-187) so the caller can log them;
-    // existing callers ignore it. — Claude Opus 5.5
-    @discardableResult
-    static func seedDefaults(in defaults: UserDefaults, customPhrases: [String]? = [], conflictsWithSpeaker: (PhrasePattern) -> Bool = { _ in false }) -> [String] {
-        upgradeAgentFlow(in: defaults)
-        upgradeOutputVolumePrimary(in: defaults, customPhrases: customPhrases, conflictsWithSpeaker: conflictsWithSpeaker)
-        // First, while saved microphone values still carry the previous build's meaning.
-        let refused = upgradeChatAudioCommands(in: defaults, customPhrases: customPhrases, conflictsWithSpeaker: conflictsWithSpeaker)
-        upgradeVoiceNames(in: defaults, conflictsWithSpeaker: conflictsWithSpeaker)
-        upgradeNavigationNames(in: defaults, conflictsWithSpeaker: conflictsWithSpeaker)
-        let batches: [(key: String, additions: [(PhraseSlot, [String])])] = [
+    fileprivate static let shippedBatches: [(key: String, additions: [(PhraseSlot, [String])])] =
+        [
             ("phraseDefaults20261115", [(.wakePhrase, ["Hey Chat"]), (.sleepPhrase, ["Goodbye Chat"]),
                                        (.switchAppPhrase, ["Switch up", "Switch to", "Switch"])]),
             ("voiceStartEndAliases20261122", [(.wakePhrase, ["Start chat"]), (.sleepPhrase, ["End chat"])]),
@@ -948,7 +966,18 @@ enum PhraseList {
             // editable row that also works with alternate spellings off.
             (timerDefaultsKey, [(.startTimerPhrase, ["Set timer"]), (.stopTimerPhrase, ["Cancel timer"])])
         ]
-        for batch in batches where !defaults.bool(forKey: batch.key) {
+    // Store each batch once. A deleted row stays deleted when a later version adds defaults.
+    // Returns the Chat audio split's refused pairs (OI-187) so the caller can log them;
+    // existing callers ignore it. — Claude Opus 5.5
+    @discardableResult
+    static func seedDefaults(in defaults: UserDefaults, customPhrases: [String]? = [], conflictsWithSpeaker: (PhrasePattern) -> Bool = { _ in false }) -> [String] {
+        upgradeAgentFlow(in: defaults)
+        upgradeOutputVolumePrimary(in: defaults, customPhrases: customPhrases, conflictsWithSpeaker: conflictsWithSpeaker)
+        // First, while saved microphone values still carry the previous build's meaning.
+        let refused = upgradeChatAudioCommands(in: defaults, customPhrases: customPhrases, conflictsWithSpeaker: conflictsWithSpeaker)
+        upgradeVoiceNames(in: defaults, conflictsWithSpeaker: conflictsWithSpeaker)
+        upgradeNavigationNames(in: defaults, conflictsWithSpeaker: conflictsWithSpeaker)
+        for batch in shippedBatches where !defaults.bool(forKey: batch.key) {
             let saved = defaults.object(forKey: defaultsKey)
             var rows = decode(saved)
             let dictionaries = defaults.dictionary(forKey: "phraseDictionaries") as? [String: [String]] ?? [:]
