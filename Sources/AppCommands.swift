@@ -88,6 +88,22 @@ struct AppCommandDetector {
     private var consumedUntimed: Set<Int> = []
     private var suppressedStarts: Set<Int> = []
     private var revision = 0
+    // While waiting for a word gap, audio keeps arriving without a text
+    // change. Keep the main thread available for Ethan’s first header press.
+    // Reuse only the text matches. Check time, ownership, app availability
+    // and admission on every poll. No accepted command lives in this cache.
+    private typealias Prefix = (start: Int, end: Int, kind: AppCommandKind, bare: Bool)
+    private struct Grammar: Equatable {
+        let switches, opens, reserved, apps, destinations: [PhrasePattern]
+        let editable: Bool
+    }
+    private struct Scan {
+        let grammar: Grammar
+        let prefixes: [Prefix]
+        let reservations, switchReservations: [Range<Int>]
+        let appStarts: Set<Int>
+    }
+    private var scan: Scan?
     private var checkedRevision = -1
     private var waiting = false
     private var awaitedCatalogPrefix: (words: [String], audio: ClosedRange<Double>)?
@@ -134,7 +150,7 @@ struct AppCommandDetector {
         guard words != context || timingChanged else { return }
         let common = zip(context, words).prefix { $0 == $1 }.count
         suppressedStarts = suppressedStarts.filter { $0 < common }
-        context = words; revision += 1
+        context = words; revision += 1; scan = nil
     }
     // End wins over every app command heard so far in this transcript.
     mutating func consumeAll(switchPrefix: PhrasePattern, openPrefix: PhrasePattern) {
@@ -174,10 +190,23 @@ struct AppCommandDetector {
         checkedRevision = revision; waiting = false; pendingName = nil
         var result: [AppCommandCandidate] = []
         let alignedTimings = wordTimings.flatMap { $0.map(\.word) == context ? $0 : nil }
-        let reservedRanges = reserved.flatMap { $0.matches(in: context, timings: wordTimings, forReservation: true) }.map { $0.start..<$0.end }
-        let reservedAppStarts = Set(reservedAppPrefixes.flatMap { $0.matches(in: context, timings: wordTimings, forReservation: true) }.map(\.start))
-        let reservedSwitchRanges = reservedSwitchPrefixes.flatMap { $0.matches(in: context, timings: wordTimings, forReservation: true) }.map { $0.start..<$0.end }
-        let appPrefixes = prefixes(switchPrefixes: switchPrefixes, openPrefixes: openPrefixes)
+        let grammar = Grammar(switches: switchPrefixes, opens: openPrefixes, reserved: reserved,
+                              apps: reservedAppPrefixes, destinations: reservedSwitchPrefixes, editable: usesEditableShortForms)
+        if scan?.grammar != grammar {
+            let found = prefixes(switchPrefixes: switchPrefixes, openPrefixes: openPrefixes)
+            guard !found.isEmpty else { scan = nil; return [] }
+            func ranges(_ patterns: [PhrasePattern]) -> [Range<Int>] {
+                patterns.flatMap { $0.matches(in: context, timings: wordTimings, forReservation: true) }
+                    .map { $0.start..<$0.end }
+            }
+            scan = Scan(grammar: grammar, prefixes: found, reservations: ranges(reserved),
+                        switchReservations: ranges(reservedSwitchPrefixes),
+                        appStarts: Set(ranges(reservedAppPrefixes).map(\.lowerBound)))
+        }
+        guard let scan else { return [] }
+        let appPrefixes = scan.prefixes, reservedRanges = scan.reservations
+        let reservedSwitchRanges = scan.switchReservations, reservedAppStarts = scan.appStarts
+        var names: (keys: Set<String>, longest: Int)?
         for (index, prefix) in appPrefixes.enumerated() {
             // The next prefix can be a word inside the previous unfinished app name.
             if holdsPendingAppName(containing: prefix.start..<prefix.end) { continue }
@@ -215,8 +244,11 @@ struct AppCommandDetector {
             var unfinishedName = nameStart > prefix.end && nameStart == scanEnd
             if nameStart < scanEnd,
                PhraseMatcher.closeInTime(start: prefix.start, end: nameStart + 1, tokens: context, timings: alignedTimings) {
-                let keys = Set(immediateSwitchNames().map(AppResolver.key))
-                let longest = keys.lazy.map(\.count).max() ?? 0
+                if names == nil {
+                    let keys = Set(immediateSwitchNames().map(AppResolver.key))
+                    names = (keys, keys.lazy.map(\.count).max() ?? 0)
+                }
+                guard let (keys, longest) = names else { continue }
                 var heard = "", exactEnd: Int?
                 for index in nameStart..<scanEnd {
                     heard += context[index]
@@ -423,8 +455,8 @@ struct AppCommandDetector {
         if name.last == "please" { name = name.dropLast() }
         return Array(name)
     }
-    private func prefixes(switchPrefixes: [PhrasePattern], openPrefixes: [PhrasePattern]) -> [(start: Int, end: Int, kind: AppCommandKind, bare: Bool)] {
-        var found: [(start: Int, end: Int, kind: AppCommandKind, bare: Bool)] = []
+    private func prefixes(switchPrefixes: [PhrasePattern], openPrefixes: [PhrasePattern]) -> [Prefix] {
+        var found: [Prefix] = []
         // The unified setting may list Open in either saved family. Its short form and Switch's
         // optional "to" follow the actual prefix; custom legacy prefixes retain their old family.
         let patterns = switchPrefixes.map { ($0, AppCommandKind.switchApp) } + openPrefixes.map { ($0, AppCommandKind.openApp) }
@@ -447,7 +479,7 @@ struct AppCommandDetector {
             }
         }
         // Overlapping listed phrases ("switch app" and "switch app to") are one spoken occurrence.
-        var kept: [(start: Int, end: Int, kind: AppCommandKind, bare: Bool)] = []
+        var kept: [Prefix] = []
         for prefix in found.sorted(by: { $0.start != $1.start ? $0.start < $1.start : $0.end > $1.end })
         where kept.allSatisfy({ $0.end <= prefix.start || prefix.end <= $0.start }) { kept.append(prefix) }
         return kept

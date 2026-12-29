@@ -19,6 +19,7 @@ Self-improved — 2026-12-28. The [reply integration tests](Tests/AgentControlIn
 - The native Home toolbar fixed window dragging but gave the waveform only 46 points. The original can use 162. Keep the title and its empty space in one exposed Accessibility heading that receives the first click and calls AppKit’s window drag. Using the shorter bundle version label also leaves space at the minimum width.
 - Check a scrollable NSHostingController, not just an empty view. Test the exact mouse and Accessibility hits after resizing, on the title, gap, waveform, gear and page. Keep the window controls aligned and exercise dragging with a settings editor open.
 - Self-improved — 2026-12-29. Set `HEY_MAC_HEADER_RENDERS` to an empty scratch directory for `BrandIdentityIntegrationTests.testHeaderSharesNativeButtonCentreAfterResize`. It checks all 16 sizes and appearances in a few seconds. Look at the 380 and 474 point renders first. A wider screenshot hid the loss of space at minimum width. Queue XCTest behind any active suite. Compile in separate scratch while waiting.
+- If the right title element still misses under load, measure from the initial hit through the last Accessibility read while recognition is busy. Repeatedly scanning a long unchanged transcript for reserved commands on each audio frame occupied Hey Mac’s main thread. Reuse the text matches only until the words, timings or command patterns change. Keep admission, app resolution and the original hold deadline live.
 
 ## 27 December 2026 — Test both scroll bar styles and pace microphone fixtures
 

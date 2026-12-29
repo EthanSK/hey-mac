@@ -167,6 +167,38 @@ private final class Probe {
         let combined = ["Switch app", "Open app", "Switch up", "Switch to", "Switch"].map {
             PhrasePattern(slot: .switchAppPhrase, text: $0, similar: true, dictionaries: .init())
         }
+        // A new audio frame can arrive many times while the last word is
+        // unchanged. Only text matches can be reused between frames.
+        do {
+            var d = AppCommandDetector(usesEditableShortForms: true)
+            let open = [PhrasePattern(text: "Open", similar: false)]
+            d.audio(level: 0.2, seconds: 0.04, at: 1)
+            d.update("Open Codecs", at: 1)
+            func poll(_ patterns: [PhrasePattern] = [], _ names: [String] = ["Codecs"]) -> [AppCommandCandidate] {
+                d.poll(switchPrefixes: [], openPrefixes: open, reservedAppPrefixes: patterns, immediateSwitchNames: names)
+            }
+            for _ in 0..<10 { check(poll().isEmpty, "Polling cannot skip the settling time") }
+            d.audio(level: 0, seconds: 0.82, at: 1.82)
+            var timingCopy = d
+            let timed = timingCopy.poll(switchPrefixes: [], openPrefixes: open, immediateSwitchNames: ["Codecs"])
+            check(timed.count == 1 && timed.first?.name == "codecs", "Same words become eligible after the gap")
+            check(poll([PhrasePattern(text: "Open Codecs", similar: false)]).isEmpty, "Changing reservations invalidates the matches")
+            check(poll().isEmpty, "A reserved occurrence stays consumed")
+            d.reset()
+            d.audio(level: 0.2, seconds: 0.04, at: 2)
+            d.update("Open Codecs", at: 2)
+            check(poll().isEmpty, "Wait on a new occurrence")
+            d.update("Open Safari", at: 2.1)
+            d.audio(level: 0, seconds: 0.82, at: 2.92)
+            check(poll([], ["Safari"]).first?.name == "safari", "A revised name replaces the first hypothesis")
+            d.reset()
+            d.audio(level: 0.2, seconds: 0.04, at: 3)
+            d.update("Switch app Finder switch app Codex", at: 3)
+            var calls = 0
+            func currentNames() -> [String] { calls += 1; return ["Finder", "Codex"] }
+            let chain = d.poll(switchPrefixes: combined, openPrefixes: [], immediateSwitchNames: currentNames())
+            check(chain.map(\.name) == ["finder", "codex"] && calls == 1, "One live app list per poll, one action per prefix")
+        }
         for phrase in ["Switch app Chrome", "Switch Chrome", "Switch Google Chrome", "Switch app Google Chrome"] {
             var d = AppCommandDetector(usesEditableShortForms: true)
             d.audio(level: 0.2, seconds: 0.1, at: 1)
