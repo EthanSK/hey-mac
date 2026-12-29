@@ -2724,6 +2724,14 @@ private extension SpokenCommandJournal.Phase {
         didSet {
             UserDefaults.standard.set(appNameSpellings.overrides, forKey: AppNameSpellings.defaultsKey)
             UserDefaults.standard.set(appNameSpellings.exclusionOverrides, forKey: AppNameSpellings.exclusionsDefaultsKey)
+            if let registry = customScriptPhrases, appNameSpellings != oldValue {
+                let refreshed = registry.withCodexSpellings(appNameSpellings.codexWindowSpellings)
+                if refreshed.spokenPhrases != registry.spokenPhrases {
+                    customGeneration &+= 1
+                    customScriptPhrases = refreshed
+                    updatePhrases()
+                }
+            }
         }
     }
     private let speakerHandoff = SpeakerRouteHandoff()
@@ -3489,7 +3497,7 @@ private extension SpokenCommandJournal.Phase {
     private func rebuildArgumentOwnership() {
         // Preserve exact saved scripts without overriding pre-existing fixed/built-in owners.
         // Rebuild on phrase/file edits, never scan every custom alias on each audio frame. — GPT-6.1 Sol
-        let scripts = (customScriptPhrases?.entries ?? []).flatMap(\.phrases)
+        let scripts = customLiteralPhrases
         let previousOwners = configuredPatterns.filter { $0.key != .rewindVideoPhrase }.values.flatMap { $0 }
             .map { $0.reservingCustomVolumePhrases(scripts).reservingCustomValuePhrases(scripts) }
         let owners = scripts.filter { text in
@@ -5547,7 +5555,7 @@ private extension SpokenCommandJournal.Phase {
         }
         do {
             let loaded = try CustomScriptPhrases.readIfPresent()
-            customScriptPhrases = try loaded ?? .init()
+            customScriptPhrases = try (loaded ?? .init()).withCodexSpellings(appNameSpellings.codexWindowSpellings)
             customLoadStatus = loaded == nil ? .absent : .loaded
             customScriptStatus = ""
         } catch {
@@ -5561,7 +5569,8 @@ private extension SpokenCommandJournal.Phase {
         rebuildArgumentOwnership()
         updateRecognitionWordHints()
     }
-    private var customLiteralPhrases: [String] { (customScriptPhrases?.entries ?? []).flatMap(\.phrases) }
+    var customLiteralPhrases: [String] { customScriptPhrases?.spokenPhrases.flatMap { $0 } ?? [] }
+    func customSpellings(for phrase: String) -> [String] { customScriptPhrases?.spellings(for: phrase) ?? [] }
     private var pluralLiteralPhrases: [String]?
 
     func openCustomScriptPhrases() {
@@ -5874,7 +5883,7 @@ private extension SpokenCommandJournal.Phase {
         configuredPatterns[send] = PhrasePattern.withRecordingDestinations(configuredPatterns[send] ?? []) {
             customScriptPhrases?.command(for: $0) != nil
         }
-        let savedScripts = (customScriptPhrases?.entries ?? []).flatMap(\.phrases)
+        let savedScripts = customLiteralPhrases
         for slot in PhraseSlot.allCases where slot.isHueControl || slot.isTimer {
             configuredPatterns[slot] = configuredPatterns[slot]?.compactMap { pattern in
                 guard customScriptPhrases?.command(for: pattern.text) == nil else { return nil }
@@ -5942,7 +5951,7 @@ private extension SpokenCommandJournal.Phase {
         listener.recognitionWordHints = RecognitionWordHints.phrases(configuration: phraseConfiguration,
             enabledSlots: Set(PhraseSlot.allCases.filter { commandAvailability.isEnabled($0) }),
             speakerPrefixes: activeSpeakerCommands.isEmpty ? [] : SpeakerOutputSettings.lines(speakerOutputSettings.prefixes),
-            customPhrases: (customScriptPhrases?.entries ?? []).map(\.phrases), notificationPhrases: notificationPhrases,
+            customPhrases: customScriptPhrases?.spokenPhrases ?? [], notificationPhrases: notificationPhrases,
             includeOtherPhrases: includeOtherPhrases, reserved: { reservesCustomPhrase($0) })
     }
     func refreshPermissions() {

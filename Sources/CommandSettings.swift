@@ -22,7 +22,7 @@ struct CommandSettingsHost: ViewModifier {
                 if request.command == .speakerOutput {
                     SpeakerOutputEditor(initial: model.speakerOutputSettings, manager: model,
                         otherPatterns: model.speakerOutputConflictingPhrases,
-                        literalPhrases: (model.customCommands ?? []).flatMap(\.phrases),
+                        literalPhrases: model.customLiteralPhrases,
                         initialEnabled: model.commandAvailability.isEnabled(.speakerOutput),
                         saveEnabled: { model.setCommandEnabled($0, command: .speakerOutput) },
                         initialPlurals: model.commandPlurals.choice(for: .speakerOutput), pluralsEnabled: model.commandPluralsEnabled,

@@ -13,11 +13,22 @@ struct CustomScriptPhrases {
         // Only the picker opts into guided editing. A legacy script invoking
         // open, shortcuts or curl must keep its literal editor and arguments.
         var guided: Bool? = nil
+
+        var isCodexWindowHelper: Bool {
+            guard mcp == nil, executable == "/Applications/HelloChat.app/Contents/MacOS/HelloChat",
+                  let arguments, let action = arguments.first else { return false }
+            return action == "--codex-window-frame" || action == "--codex-window-size"
+        }
+        func isLegacyRightHalf(_ text: String) -> Bool {
+            isCodexWindowHelper && PhraseList.key(text) == "codexrighthalf" &&
+                arguments?.prefix(3).elementsEqual(["--codex-window-size", "width", "0.5"]) == true
+        }
     }
 
     static let file = AppPaths.support.appendingPathComponent("CustomPhrases.json")
-    private let commands: [String: Command]
-    let longestKey: Int
+    private var commands: [String: Command]
+    private var derived = [String: [String]]()
+    private(set) var longestKey: Int
     let entries: [Command]
     var count: Int { entries.count }
 
@@ -48,6 +59,36 @@ struct CustomScriptPhrases {
         self.commands = commands
         longestKey = commands.keys.map(\.count).max() ?? 0
         self.entries = entries
+    }
+
+    // Ethan’s “codecs” is a spelling of the app in a saved Codex window
+    // command. Keep the file literal. Only our own window helpers can inherit
+    // app spellings, never arbitrary CLI commands or their arguments.
+    func withCodexSpellings(_ names: [String]) -> Self {
+        var result = self
+        for alias in derived.values.joined() { result.commands.removeValue(forKey: PhraseList.key(alias)) }
+        result.derived.removeAll()
+        for command in entries where command.isCodexWindowHelper {
+            for phrase in command.phrases {
+                let words = phrase.split(whereSeparator: { $0.isWhitespace })
+                guard words.count > 1, words[0].lowercased() == "codex",
+                      !command.isLegacyRightHalf(phrase) else { continue }
+                let tail = words.dropFirst().joined(separator: " ")
+                for name in names {
+                    let alias = name + " " + tail
+                    let key = PhraseList.key(alias)
+                    guard result.commands[key] == nil else { continue }
+                    result.commands[key] = command
+                    result.derived[phrase, default: []].append(alias)
+                }
+            }
+        }
+        result.longestKey = result.commands.keys.map(\.count).max() ?? 0
+        return result
+    }
+    func spellings(for phrase: String) -> [String] { derived[phrase] ?? [] }
+    var spokenPhrases: [[String]] {
+        entries.map { $0.phrases.flatMap { [$0] + spellings(for: $0) } }
     }
 
     func containsCompactKey(_ key: String) -> Bool { commands[key] != nil }

@@ -55,10 +55,7 @@ struct NamedWindowSnap {
     // Ethan added "Codex right half" as a shortcut to that older command.
     // Only that alias of our own half-width helper overlaps this new action.
     static func replacesWidthAlias(_ text: String, command: CustomScriptPhrases.Command) -> Bool {
-        AppResolver.key(text) == "codexrighthalf" &&
-        command.mcp == nil &&
-        command.executable == "/Applications/HelloChat.app/Contents/MacOS/HelloChat" &&
-        command.arguments?.prefix(3).elementsEqual(["--codex-window-size", "width", "0.5"]) == true
+        command.isLegacyRightHalf(text)
     }
 
     // Only look up running apps when the transcript contains a complete size.

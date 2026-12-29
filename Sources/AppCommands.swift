@@ -664,6 +664,17 @@ struct AppNameSpellings: Equatable, Sendable {
         }
         return result
     }
+    // Use the same effective names as Open app. Shared names such as
+    // Chat GPT have no unique owner and must not trigger a window script.
+    var codexWindowSpellings: [String] {
+        let id = "com.openai.codex"
+        let owners = aliases
+        return spellings(for: id).filter { name in
+            let key = AppResolver.key(name)
+            return key != "codex" && permitsSpokenName(name, for: id) && owners[key] == [id]
+        }
+    }
+
     func commandTarget(_ name: String) -> String {
         let key = AppResolver.key(name)
         let ids = aliases[key] ?? []

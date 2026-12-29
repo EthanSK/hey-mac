@@ -52,6 +52,45 @@ import XCTest
         XCTAssertEqual(try JSONDecoder().decode([CustomScriptPhrases.Command].self, from: Data(contentsOf: file)), [saved])
         await model.notificationReplies.shutdown()
     }
+    func testCodexAppSpellingReachesSavedWindowFormsAndCanBeRemoved() async throws {
+        try isolated()
+        let file = CustomScriptPhrases.file, previous = try? Data(contentsOf: file)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { if let previous { try? previous.write(to: file) } else { try? FileManager.default.removeItem(at: file) } }
+        let command = CustomScriptPhrases.Command(name: "Width", phrases: ["Codex width wide", "Codex wide"],
+            executable: "/Applications/HelloChat.app/Contents/MacOS/HelloChat",
+            arguments: ["--codex-window-size", "width", "0.6"], workingDirectory: nil)
+        let bytes = try JSONEncoder().encode([command])
+        try bytes.write(to: file)
+        let model = GateModel(enableSpotifyControl: false)
+        let original = model.appNameSpellings
+        defer { model.appNameSpellings = original }
+        model.appNameSpellings = AppNameSpellings()
+        model.loadCustomScriptPhrases()
+        let id = "com.openai.codex"
+        func forms() throws -> [String] {
+            let row = try XCTUnwrap(model.commandInventory(settingsRevision: "fixture").rows.first { $0.kind == .custom && $0.title == "Width" })
+            return row.phrases.flatMap(\.effectiveSpellings)
+        }
+        XCTAssertTrue(try forms().contains("Codecs width wide"))
+        XCTAssertFalse(try forms().contains("Chat GPT wide"))
+        XCTAssertTrue(model.customLiteralPhrases.contains("Codecs wide"))
+        let revision = model.customGeneration
+        model.appNameSpellings = AppNameSpellings(overrides: [id: ["Codecs", "Codex"]])
+        XCTAssertEqual(try forms(), ["Codecs width wide", "Codecs wide"])
+        XCTAssertGreaterThan(model.customGeneration, revision)
+        model.appNameSpellings = AppNameSpellings(overrides: [id: ["Codex", "Codecs"], "other": ["Codecs"]])
+        XCTAssertEqual(try forms(), [])
+        model.appNameSpellings = AppNameSpellings(exclusionOverrides: [id: ["Codecs"]])
+        XCTAssertFalse(try forms().contains("Codecs wide"))
+        model.appNameSpellings = AppNameSpellings(overrides: [id: []])
+        model.loadCustomScriptPhrases()
+        XCTAssertEqual(try forms(), [])
+        XCTAssertEqual(model.customLiteralPhrases, command.phrases)
+        XCTAssertEqual(model.customCommands, [command])
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        await model.notificationReplies.shutdown()
+    }
     func testPersonalWidthAndHeightCommandsCanBeSavedNormally() async throws {
         try isolated()
         let file = CustomScriptPhrases.file, previous = try? Data(contentsOf: file)

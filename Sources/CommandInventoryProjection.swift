@@ -159,8 +159,11 @@ import Foundation
                 row.sentenceTimingEnabled = commandTiming.usesTiming(key, enabled: commandTimingEnabled)
             }
             row.phrases = command.phrases.enumerated().map { position, phrase in
-                .init(role: position == 0 ? "primary" : "alias", text: phrase,
-                      issue: reservesCustomPhrase(phrase) ? "shadowed" : nil)
+                let inherited = customSpellings(for: phrase)
+                return .init(role: position == 0 ? "primary" : "alias", text: phrase,
+                             issue: reservesCustomPhrase(phrase) ? "shadowed" : nil,
+                             spellingSource: inherited.isEmpty ? nil : "app",
+                             effectiveSpellings: inherited.filter { !reservesCustomPhrase($0) })
             }
             if row.phrases.allSatisfy({ $0.issue != nil }) { row.recognition = "shadowed" }
             return row

@@ -2,6 +2,32 @@ import Foundation
 
 @main enum CustomScriptPhraseTests {
     @MainActor static func main() async throws {
+        // A transcript spelling must select exactly the saved window action,
+        // without granting new triggers to arbitrary scripts.
+        let codex = CustomScriptPhrases.Command(name: "Width", phrases: ["Codex width wide", "Codex with wide", "Codex right half"],
+            executable: "/Applications/HelloChat.app/Contents/MacOS/HelloChat",
+            arguments: ["--codex-window-size", "width", "0.5"], workingDirectory: nil)
+        let height = CustomScriptPhrases.Command(name: "Height", phrases: ["Codex height full", "Codex Heightful"],
+            executable: codex.executable, arguments: ["--codex-window-size", "height", "1"], workingDirectory: nil)
+        let frame = CustomScriptPhrases.Command(name: "Standard", phrases: ["Codex standard"], executable: codex.executable,
+            arguments: ["--codex-window-frame", "5", "10", "100", "150"], workingDirectory: nil)
+        let literal = CustomScriptPhrases.Command(name: "Literal", phrases: ["Codecs with wide", "Codex quit"],
+            executable: "/usr/bin/true", arguments: nil, workingDirectory: nil)
+        let originals = [codex, height, frame, literal]
+        let savedNames = try CustomScriptPhrases(entries: originals)
+        let spokenNames = savedNames.withCodexSpellings(["Codex", "Codecs", "Code decks"])
+        precondition(spokenNames.entries == originals)
+        for (text, owner) in [("codecs width wide",codex), ("Codecs height full",height), ("Codecs Heightful",height), ("Code decks standard",frame), ("Codecs with wide",literal)] {
+            precondition(spokenNames.command(for: text) == owner, text)
+            let hits = spokenNames.occurrences(in: PhraseMatcher.words(text))
+            precondition(hits.count == 1 && hits[0].command == owner)
+        }
+        for text in ["Codecs", "Codecs width", "codecs quit", "Codecs right half", "audiocodecs width wide", "video codecs"] {
+            precondition(spokenNames.occurrences(in: PhraseMatcher.words(text)).isEmpty, text)
+        }
+        precondition(spokenNames.spellings(for: "Codex with wide") == ["Code decks with wide"])
+        precondition(spokenNames.withCodexSpellings([]).command(for: "Codecs height full") == nil)
+        precondition(spokenNames.withCodexSpellings([]).command(for: "Codex height full") == height)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }

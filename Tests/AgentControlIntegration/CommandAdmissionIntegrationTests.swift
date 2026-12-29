@@ -1445,6 +1445,7 @@ import XCTest
         }
         for (phrase, key) in [("Open Code", "app"), ("Speak", "unsilenceSpeakers"),
                               ("Codex right half", "rightHalfPhrase"), ("Codex window right", "rightHalfPhrase"),
+                              ("Codecs right half", "rightHalfPhrase"), ("Codecs window right", "rightHalfPhrase"),
                               ("Codex window left", "leftHalfPhrase"), ("Codex window top", "topHalfPhrase"),
                               ("Codex window bottom", "bottomHalfPhrase")] {
             for playing in [true, false] {
@@ -1585,6 +1586,10 @@ import XCTest
             executable: "/Applications/HelloChat.app/Contents/MacOS/HelloChat", arguments: arguments, workingDirectory: nil)
         let saved = try CustomScriptPhrases(entries: [legacy])
         XCTAssertEqual(matches([app], saved).first?.app, app)
+        let expanded = saved.withCodexSpellings(AppNameSpellings().codexWindowSpellings)
+        XCTAssertEqual(matches([app], expanded, text: "Codecs right half").map(\.app), [app])
+        XCTAssertNil(expanded.command(for: "Codecs right half"))
+        XCTAssertEqual(expanded.command(for: "Codecs width half"), legacy)
         XCTAssertFalse(NamedWindowSnap.replacesWidthAlias("Codex width half", command: legacy))
         let custom = CustomScriptPhrases.Command(name: "Custom", phrases: [spoken, "Codex write half"],
             executable: "/fixture/HelloChat", arguments: arguments, workingDirectory: nil)
