@@ -1,6 +1,8 @@
 import SoundpostClient
+import Combine
 import CoreAudio
 import Foundation
+import os
 
 // Ethan's “while Codex speaks” follows speech in Codex's own output during
 // a confirmed call. Never take a reply signal from the Mac mix. — GPT-6.3 Astra
@@ -72,14 +74,39 @@ struct ReplySignal {
 // The activity feed cannot compare waveforms. Only the optional local
 // echo matcher needs the reference samples, which stay inside Hey Mac.
 actor VideoReplyAudio: VideoReplyReading {
-    private var feed: PlaybackFeed?
-    private var signal = ReplySignal()
-    private func update(_ frame: [String:Any]) { signal.accept(frame) }
+    typealias Subscribe = @Sendable (@escaping @Sendable ([String: Any]) -> Void) -> AnyCancellable
+    private let subscribe: Subscribe
+    private let findHelper: @Sendable () -> AudioObjectID?
+
+    // Only “Pause video while Codex speaks” needs speaking status. A new
+    // subscription owns fresh state so late frames from the previous one
+    // cannot bring back a pause after the switch is turned on again. — GPT-6.3 Astra
+    private struct Activity {
+        let signal = OSAllocatedUnfairLock(initialState: ReplySignal())
+        let subscription: AnyCancellable
+
+        init(_ subscribe: Subscribe) {
+            subscription = subscribe { [signal] frame in
+                signal.withLock { $0.accept(frame) }
+            }
+        }
+    }
+
+    private var activity: Activity?
     private var tap: VideoSpeechTap?
     private var helper: AudioObjectID?
     private var nextCheck = 0.0
     private var lastFrame = 0.0
     private var detector = VideoReplyDetector()
+
+    init(findHelper: @escaping @Sendable () -> AudioObjectID? = { VideoReplyAudio.audioHelper() },
+         subscribe: @escaping Subscribe = { receive in
+             let feed = PlaybackFeed(operation: "activity", options: [:], receive: receive)
+             return AnyCancellable { feed.cancel() }
+         }) {
+        self.findHelper = findHelper
+        self.subscribe = subscribe
+    }
 
     static func audioHelper() -> AudioObjectID? {
         guard let app = VoiceBridge.currentApplication(), let path = app.bundleURL?.path else { return nil }
@@ -92,19 +119,21 @@ actor VideoReplyAudio: VideoReplyReading {
 
     func sample(quietMilliseconds: Int, detectSpeech: Bool, needReference: Bool) -> (VideoReplyObservation, VideoReplyFrame?) {
         guard !Task.isCancelled else { return (.unavailable, nil) }
-        let now = ProcessInfo.processInfo.systemUptime
-        if feed == nil {
-            feed = PlaybackFeed(operation: "activity", options: [:]) { [weak self] frame in
-                Task { await self?.update(frame) }
-            }
+        if detectSpeech {
+            if activity == nil { activity = Activity(subscribe) }
+        } else {
+            activity = nil
         }
-        let shared = signal.value(at:now,quietMilliseconds:quietMilliseconds)
+        let shared = activity?.signal.withLock {
+            $0.value(at: ProcessInfo.processInfo.systemUptime, quietMilliseconds: quietMilliseconds)
+        } ?? .unavailable
         guard needReference else {
             if tap != nil { tap=nil; helper=nil; detector.interrupt(); nextCheck=0 }
             return (detectSpeech ? shared : .collecting,nil)
         }
+        let now = ProcessInfo.processInfo.systemUptime
         if now >= nextCheck {
-            let current = Self.audioHelper()
+            let current = findHelper()
             if current != helper {
                 tap = nil
                 helper = current

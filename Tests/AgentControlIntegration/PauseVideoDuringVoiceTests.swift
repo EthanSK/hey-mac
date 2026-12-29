@@ -1,4 +1,6 @@
 import Foundation
+import Combine
+import os
 import SwiftUI
 import AVFoundation
 import XCTest
@@ -63,6 +65,95 @@ final class PauseVideoDuringVoiceTests: XCTestCase {
             releases.append(owner)
             completion(true)
         }
+    }
+
+    func testActivitySubscriptionFollowsPauseIndependentlyOfEcho() async throws {
+        struct Recorder {
+            var handlers: [@Sendable ([String: Any]) -> Void] = []
+            var cancelled = 0
+            var lookups = 0
+        }
+        let log = OSAllocatedUnfairLock(initialState: Recorder())
+        let reader = VideoReplyAudio(findHelper: {
+            log.withLock { $0.lookups += 1 }
+            return nil
+        }, subscribe: { callback in
+            log.withLock { $0.handlers.append(callback) }
+            return AnyCancellable { log.withLock { $0.cancelled += 1 } }
+        })
+        func sample(_ pause: Bool, echo: Bool, expect value: VideoReplyObservation,
+                    opened: Int, cancelled: Int) async {
+            let result = await reader.sample(quietMilliseconds: 500, detectSpeech: pause, needReference: echo)
+            XCTAssertEqual(result.0, value)
+            XCTAssertEqual(log.withLock { $0.handlers.count }, opened)
+            XCTAssertEqual(log.withLock { $0.cancelled }, cancelled)
+        }
+        func send(_ index: Int, speaking: Bool) throws {
+            let receive = try XCTUnwrap(log.withLock { $0.handlers.indices.contains(index) ? $0.handlers[index] : nil })
+            receive(["event": "activity", "available": true, "call": true, "speaking": speaking,
+                     "at": ProcessInfo.processInfo.systemUptime])
+        }
+
+        await sample(false, echo: false, expect: .collecting, opened: 0, cancelled: 0)
+        XCTAssertEqual(log.withLock { $0.lookups }, 0)
+        await sample(false, echo: true, expect: .unavailable, opened: 0, cancelled: 0)
+        XCTAssertEqual(log.withLock { $0.lookups }, 1)
+        await sample(true, echo: true, expect: .unavailable, opened: 1, cancelled: 0)
+        try send(0, speaking: true)
+        await sample(true, echo: false, expect: .speaking, opened: 1, cancelled: 0)
+        await sample(false, echo: true, expect: .unavailable, opened: 1, cancelled: 1)
+        await sample(false, echo: true, expect: .unavailable, opened: 1, cancelled: 1)
+        await sample(true, echo: false, expect: .unavailable, opened: 2, cancelled: 1)
+        try send(1, speaking: false)
+        try send(0, speaking: true)
+        await sample(true, echo: true, expect: .quiet, opened: 2, cancelled: 1)
+        await sample(false, echo: false, expect: .collecting, opened: 2, cancelled: 2)
+    }
+
+    @MainActor func testReplyActivityStopsOnSettingChangeAndCallEnd() async throws {
+        let bridge = Bridge(), listener = SpeechListener(diagnostics: nil)
+        let counts = OSAllocatedUnfairLock(initialState: (started: 0, stopped: 0, lookups: 0))
+        let video = PauseVideoDuringVoice(bridge: bridge, reference: VideoSpeechReference()) {
+            VideoReplyAudio(findHelper: {
+                counts.withLock { $0.lookups += 1 }
+                return nil
+            }, subscribe: { receive in
+                counts.withLock { $0.started += 1 }
+                receive(["event": "activity", "available": true, "call": true, "speaking": false,
+                         "at": ProcessInfo.processInfo.systemUptime])
+                return AnyCancellable { counts.withLock { $0.stopped += 1 } }
+            })
+        }
+        func follow(pause: Bool, commands: Bool = true, call: String? = "test") {
+            video.follow(listener, listening: true, enabled: false, hasVideoCommand: commands,
+                         reduce: true, replyCall: pause ? call : nil, filterCall: call)
+        }
+        func expect(_ started: Int, _ stopped: Int) async throws {
+            for _ in 0..<100 {
+                if counts.withLock({ $0.lookups > 0 && $0.started == started && $0.stopped == stopped }) { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Unexpected activity subscriptions: \(counts.withLock { $0 })")
+        }
+        follow(pause: false)
+        try await expect(0, 0)
+        follow(pause: true)
+        try await expect(1, 0)
+        follow(pause: false)
+        try await expect(1, 1)
+        XCTAssertNotNil(listener.onCommandMicrophone)
+        XCTAssertNil(listener.onLiveMicrophone)
+        follow(pause: true)
+        try await expect(2, 1)
+        follow(pause: true, commands: false)
+        try await expect(2, 2)
+        XCTAssertNotNil(listener.onCommandMicrophone)
+        follow(pause: true)
+        try await expect(3, 2)
+        follow(pause: true, call: nil)
+        try await expect(3, 3)
+        XCTAssertNil(listener.onCommandMicrophone)
+        XCTAssertTrue(bridge.acquisitions.isEmpty)
     }
 
     private actor ReplySource: VideoReplyReading {
