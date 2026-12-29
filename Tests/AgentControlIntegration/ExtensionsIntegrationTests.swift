@@ -73,7 +73,7 @@ import XCTest
                 .onTapGesture { controls.backgroundClicks += 1 }
                 .settingsSheet(isPresented: $controls.editing) { TestEditor(controls: controls) }
                 .modifier(SettingsPalette())
-                .modifier(HChatHeaderBar())
+                .modifier(HChatHeaderBar(title: "Hey Mac"))
         }
     }
 

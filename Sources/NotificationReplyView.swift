@@ -1017,6 +1017,7 @@ struct NotificationReplyHUDContent: View {
         }
     }
     var body: some View {
+        let heading = (isPreview ? "Preview · " : "") + title
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
@@ -1024,12 +1025,11 @@ struct NotificationReplyHUDContent: View {
                         || ([.preparing, .announcing, .releasing].contains(presentation.phase)
                             && !(presentation.phase == .preparing && presentation.canSayReplyEarly)) { ProgressView().controlSize(.small) }
                     else { Image(systemName: symbol) }
-                    Text((isPreview ? "Preview · " : "") + title).font(.system(size: 15, weight: .semibold, design: .rounded))
+                    Text(heading).font(.system(size: 15, weight: .semibold, design: .rounded))
                     Spacer(minLength: 0)
                 }
-                .overlay(NotificationReplyDragArea())
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+                .accessibilityHidden(true)
+                .overlay(HChatWindowDragArea(title: heading, reply: true))
                 if let dismiss {
                     Button(action: dismiss) { Image(systemName: "xmark").frame(width: 20, height: 20) }
                         .buttonStyle(.plain)
@@ -1121,19 +1121,4 @@ struct NotificationReplyHUDContent: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain).accessibilityIdentifier("notificationReplyHUD")
     }
-}
-
-// Only the borderless reply panel needs a drag surface. Its controls stay separate. — GPT-6.3 Astra
-private struct NotificationReplyDragArea: NSViewRepresentable {
-    final class Area: NSView {
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) {
-            if Bundle.main.object(forInfoDictionaryKey: "HChatNotificationReplySmoke") as? Bool == true {
-                UserDefaults.standard.set(true, forKey: "HChatSmokeHeaderReceivedMouseDown")
-            }
-            window?.performDrag(with: event)
-        }
-    }
-    func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) {}
 }

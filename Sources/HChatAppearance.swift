@@ -1023,6 +1023,7 @@ extension View {
 // font, pushing the cog through its bezel at large H Chat zoom settings.
 // Size both pieces here, independent of the row's font and caption count.
 struct HChatGearStyle: ButtonStyle {
+    var inTitle = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.controlSize) private var size
     @Environment(\.colorScheme) private var scheme
@@ -1031,13 +1032,13 @@ struct HChatGearStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let large = size == .large || size == .extraLarge
-        let ink = HChatInk.accent(scheme, contrast)
-        let side: CGFloat = large ? 18 : 16
+        let ink = inTitle && scheme == .light ? HChatInk.deep : HChatInk.accent(scheme, contrast)
+        let side: CGFloat = inTitle || large ? 18 : 16
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return configuration.label
             .frame(width: side, height: side)
             .foregroundStyle(ink)
-            .frame(width: 38, height: large ? 32 : 28)
+            .frame(width: inTitle ? 32 : 38, height: large || inTitle ? 32 : 28)
             .background {
                 shape.fill(ink.opacity(configuration.isPressed ? 0.22 : hover ? 0.14 : 0.055))
                 shape.strokeBorder(ink.opacity(contrast == .increased ? 0.85 : 0.19))
@@ -1051,6 +1052,111 @@ struct HChatGearStyle: ButtonStyle {
 struct HChatGear: View {
     var body: some View {
         Image(systemName: "gearshape").resizable().scaledToFit()
+    }
+}
+
+// **MOVED FROM — MOVE HISTORY**
+// 19 Dec 2026, NotificationReplyView.swift, NotificationReplyDragArea.
+// The same native window drag works behind a settings card. Keep interactive
+// controls on top and notification-only diagnostics scoped to their panel. — GPT-6.3 Astra
+struct HChatWindowDragArea: NSViewRepresentable {
+    let title: String
+    var reply = false
+    final class Area: NSView {
+        var reply = false
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if reply, Bundle.main.object(forInfoDictionaryKey: "HChatNotificationReplySmoke") as? Bool == true {
+                UserDefaults.standard.set(true, forKey: "HChatSmokeHeaderReceivedMouseDown")
+            }
+            window?.performDrag(with: event)
+        }
+    }
+    func makeNSView(context: Context) -> Area {
+        let view = Area()
+        // Ethan's “one click and drag header”. Expose the surface that
+        // actually receives this press, even above a SwiftUI scroll view.
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.init(rawValue: "AXHeading"))
+        view.setAccessibilityIdentifier("MagicWand.WindowDrag")
+        return view
+    }
+    func updateNSView(_ view: Area, context: Context) {
+        view.reply = reply
+        view.setAccessibilityLabel(title)
+    }
+}
+
+// Leave the spectrum all the room after the title, up to its original 162 pt.
+// The unused middle belongs to the title. The same two rectangles determine
+// drawing, mouse hits and accessibility, including during live resize.
+private struct HeaderLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let title = subviews[0], spectrum = subviews[1]
+        let width = min(162, max(30, bounds.width - title.sizeThatFits(.unspecified).width))
+        title.place(at: bounds.origin, proposal: .init(width: bounds.width - width, height: bounds.height))
+        spectrum.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                       proposal: .init(width: width, height: 30))
+    }
+}
+
+struct HChatWindowHeader: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let title: String
+    var height = WindowTitlebarAlignment.compactHeight
+    var settings: (() -> Void)?
+    var releaseBubbles: () -> Void = {}
+    var body: some View {
+        let parts = title.components(separatedBy: " · ")
+        HeaderLayout {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(parts[0]).font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(scheme == .dark ? Color.white : HChatInk.midnight)
+                if parts.count > 1 {
+                    Text(parts.dropFirst().joined(separator: " · "))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(scheme == .dark
+                            ? (contrast == .increased ? Color.white : Color(white: 0.82))
+                            : (contrast == .increased ? HChatInk.midnight : HChatInk.slate))
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.88)
+            .padding(.leading, 82).padding(.trailing, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+            .overlay { HChatWindowDragArea(title: title).padding(.leading, 74) }
+            HChatArtwork(sound: true) { frame in
+                VoiceWave(shape: .voice, response: frame)
+            }
+            .brightness(scheme == .dark ? 0.24 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay { WaveformButton(action: releaseBubbles) }
+        }
+        .padding(.trailing, settings == nil ? 16 : 60)
+        .frame(height: height)
+        .background {
+            LinearGradient(colors: scheme == .dark
+                ? [HChatInk.night, Color(red: 0.09, green: 0.13, blue: 0.27)]
+                : [.white, Color(red: 0.937, green: 0.955, blue: 1)],
+                startPoint: .leading, endPoint: .trailing)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(HChatInk.accent(scheme, contrast).opacity(0.15)).frame(height: 1).allowsHitTesting(false)
+        }
+        .overlay(alignment: .trailing) {
+            if let settings {
+                Button(action: settings) { HChatGear() }
+                    .buttonStyle(HChatGearStyle(inTitle: true))
+                    .accessibilityLabel("Settings").help("Open Settings")
+                    .padding(.trailing, 12)
+            }
+        }
     }
 }
 

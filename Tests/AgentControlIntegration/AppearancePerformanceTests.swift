@@ -18,7 +18,7 @@ import XCTest
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: VStack(spacing: 0) {
-            HChatToolbarWave().frame(width: 130, height: 26)
+            HChatWindowHeader(title: "Hello Chat").frame(height: 42)
             Form { ForEach(0..<60) { n in Text("Command \(n)").frame(height: 54) } }.hchatForm()
         }.environment(\.hchatMotion, motion).environment(\.appearsActive, false)
         )
@@ -146,7 +146,7 @@ import XCTest
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let view = NSHostingView(rootView: VStack(spacing: 0) {
-                HChatToolbarWave().frame(width: 130, height: 26)
+                HChatWindowHeader(title: "Hello Chat").frame(height: 42)
                 Form { Text("Live transcription") }.hchatForm()
             }.environment(\.hchatMotion, enabled ? motion : nil)
                 .environment(\.appearsActive, mode == "foreground"))

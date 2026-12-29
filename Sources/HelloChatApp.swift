@@ -651,7 +651,7 @@ struct HelloChatApp: App {
                 }
         }
         .defaultSize(width: 474, height: 630)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
@@ -694,13 +694,14 @@ struct HelloChatApp: App {
         Window(AppVersion.settingsTitle, id: "settings") {
             SettingsView(model: model, zoom: zoom, updater: updater)
                 .modifier(SettingsPalette())
-                .modifier(HChatHeaderBar())
+                .modifier(HChatHeaderBar(title: AppVersion.settingsTitle))
                 .modifier(SettingsArtwork(motion: model.artwork))
+                .ignoresSafeArea(.container, edges: .top)
                 .modifier(HControlWindow(control: agentControl))
                 .background(InitialWindowPlacement())
         }
         .defaultSize(width: 560, height: 660)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         MenuBarExtra {
             MenuView(model: model).modifier(HControlWindow(control: agentControl))
@@ -1164,8 +1165,9 @@ struct MainView: View {
         .frame(minWidth: 380, minHeight: 380)
         .modifier(CommandSettingsHost(model: model, origin: .home))
         .modifier(SettingsPalette())
-        .modifier(HChatHeaderBar(settings: openAppSettings))
+        .modifier(HChatHeaderBar(title: AppVersion.windowTitle, settings: openAppSettings))
         .environment(\.hchatMotion, homeRenderingVisible ? model.artwork : nil)
+        .ignoresSafeArea(.container, edges: .top)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions(); model.refreshVideoBridge() // A status check only; no playback change.
             Task { await model.speechModels.checkInstalledAppleSpeech() }

@@ -14,10 +14,11 @@ Self-improved — 2026-12-28. The [reply integration tests](Tests/AgentControlIn
 - Stopping the speech makes its exit incomplete. Test late, repeated and missing audio facts after acceptance, because each of them used to cancel the attempt.
 - The microphone hears the notification too. Test text that contains Reply, a sound-alike and End reply, including words that arrive after acceptance. — Claude Opus 5.6
 
-## 28 December 2026 — Native title bars and Magic Wand dragging
+## 29 December 2026 — Keep the waveform and identify the drag target
 
-- Home and Settings used a hidden drag view over scrollable content. A mouse could invoke it, but the Wand could hit the underlying scroll area. Keep the macOS title and empty toolbar space native. Put actual controls in toolbar items.
-- Test with an NSHostingController so AppKit installs the toolbar. Check title and blank-space hits outside the content, plus the waveform, gear and traffic lights at minimum width and after resizing. A changing SwiftUI frame can draw beyond its original toolbar slot.
+- The native Home toolbar fixed window dragging but gave the waveform only 46 points. The original can use 162. Keep the title and its empty space in one exposed Accessibility heading that receives the first click and calls AppKit’s window drag. Using the shorter bundle version label also leaves space at the minimum width.
+- Check a scrollable NSHostingController, not just an empty view. Test the exact mouse and Accessibility hits after resizing, on the title, gap, waveform, gear and page. Keep the window controls aligned and exercise dragging with a settings editor open.
+- Self-improved — 2026-12-29. Set `HEY_MAC_HEADER_RENDERS` to an empty scratch directory for `BrandIdentityIntegrationTests.testHeaderSharesNativeButtonCentreAfterResize`. It checks all 16 sizes and appearances in a few seconds. Look at the 380 and 474 point renders first. A wider screenshot hid the loss of space at minimum width. Queue XCTest behind any active suite. Compile in separate scratch while waiting.
 
 ## 27 December 2026 — Test both scroll bar styles and pace microphone fixtures
 

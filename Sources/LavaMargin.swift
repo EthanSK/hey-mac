@@ -25,50 +25,68 @@ struct WaveformButton: NSViewRepresentable {
     func updateNSView(_ button: Target, context: Context) { button.onPress = action }
 }
 
-// Home and Settings leave the title and empty space to macOS. Ethan's
-// “single click and drop” needs a real title bar above the scrolling content,
-// including on the first press in a background window. — GPT-6.3 Astra
-struct HChatToolbarWave: View {
-    @Environment(\.colorScheme) private var scheme
-    var releaseBubbles: () -> Void = {}
+// Ethan wants the window buttons and the app name on the same centre line.
+// A hidden native title bar alone puts the buttons 14 pt from the top of a
+// 42 pt header. Let AppKit position and operate its own buttons in the compact
+// title bar, then fit our artwork to their actual centre on this SDK and Mac.
+struct WindowTitlebarAlignment: NSViewRepresentable {
+    static let compactHeight: CGFloat = 38
+    @Binding var height: CGFloat
 
-    var body: some View {
-        HChatArtwork(sound: true) { frame in
-            VoiceWave(shape: .voice, response: frame)
+    final class Attachment: NSView {
+        var measured: ((CGFloat) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.styleMask.contains([.titled, .fullSizeContentView]) else { return }
+            // SwiftUI finishes installing its window style after attaching the view.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window else { return }
+                if window.toolbar == nil {
+                    window.toolbarStyle = .unifiedCompact
+                    window.titlebarSeparatorStyle = .none
+                    window.toolbar = NSToolbar(identifier: "HeyComputerWindowHeader")
+                }
+                guard !window.styleMask.contains(.fullScreen),
+                      let close = window.standardWindowButton(.closeButton) else { return }
+                window.contentView?.superview?.layoutSubtreeIfNeeded()
+                let centre = window.frame.height - close.convert(close.bounds, to: nil).midY
+                guard (16...26).contains(centre) else { return }
+                self.measured?(centre * 2)
+            }
         }
-        .brightness(scheme == .dark ? 0.24 : 0)
-        .frame(height: 26)
-        .overlay { WaveformButton(action: releaseBubbles) }
+    }
+
+    func makeNSView(context: Context) -> Attachment { Attachment() }
+    func updateNSView(_ view: Attachment, context: Context) {
+        view.measured = { if height != $0 { height = $0 } }
     }
 }
 
+// Ethan's waveform Easter egg. Only a click creates the centre bubbles.
+// There is no display link, additional meter, or running animation at rest.
 struct HChatHeaderBar: ViewModifier {
+    let title: String
     var settings: (() -> Void)?
     @State private var burst: UUID?
+    @State private var headerHeight = WindowTitlebarAlignment.compactHeight
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         content
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    // AppKit keeps the original toolbar slot during live resize.
-                    // Leave room for the full title and Settings at minimum width.
-                    HChatToolbarWave { burst = UUID() }.frame(width: settings == nil ? 96 : 46)
-                }
-                if let settings {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(action: settings) { Image(systemName: "gearshape") }
-                            .accessibilityLabel("Settings").help("Open Settings")
-                    }
-                }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HChatWindowHeader(title: title, height: headerHeight, settings: settings, releaseBubbles: {
+                    burst = UUID()
+                })
+                .background(WindowTitlebarAlignment(height: $headerHeight).accessibilityHidden(true))
             }
             .overlay {
                 if let id = burst {
                     let quiet = still || contrast == .increased
                     BubbleBurst(still: quiet)
                         .allowsHitTesting(false).accessibilityHidden(true)
-                        .clipped()
+                        .padding(.top, headerHeight).clipped()
                         .task(id: quiet) {
                             do { try await Task.sleep(for: .seconds(quiet ? 0.45 : BubbleBurst.duration)) }
                             catch { return }
