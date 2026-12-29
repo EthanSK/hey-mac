@@ -549,39 +549,378 @@ import XCTest
         }
     }
 
-    func testWaveformOnlyDeliversOneBoundedFallingBurst() throws {
-        XCTAssertTrue(BubbleBurst.contour(0).contains(.zero))
-        let split = BubbleBurst.contour(1)
-        XCTAssertTrue(split.contains(CGPoint(x: -0.7, y: 0)))
-        XCTAssertTrue(split.contains(CGPoint(x: 1.68, y: 0)))
-        XCTAssertFalse(split.contains(CGPoint(x: 0.75, y: 0)))
-        for width: CGFloat in [380, 565, 930] {
-            let host = BubbleBurst.Host(frame: NSRect(x: 0, y: 0, width: width, height: 580))
-            XCTAssertNil(host.hitTest(.zero))
-            XCTAssertTrue(host.layer?.sublayers?.isEmpty ?? true)
-            host.needsLayout = true
-            host.layoutSubtreeIfNeeded()
-            let drops = try XCTUnwrap(host.layer?.sublayers)
-            XCTAssertEqual(drops.count, 6)
-            for item in drops {
-                let fall = try XCTUnwrap(item.animation(forKey: "descend") as? CAKeyframeAnimation)
-                let points = try XCTUnwrap(fall.values as? [NSValue]).map(\.pointValue)
-                XCTAssertLessThan(points.first!.y, 0)
-                XCTAssertGreaterThan(points.last!.y, host.bounds.height)
-                XCTAssertEqual(points.map(\.y), points.map(\.y).sorted())
-                XCTAssertTrue(points.allSatisfy { abs($0.x - width / 2) < width * 0.16 })
-                XCTAssertNotNil(item.mask?.animation(forKey: "divide"))
-                XCTAssertEqual(fall.repeatCount, 0)
-                XCTAssertTrue(fall.isRemovedOnCompletion)
-                XCTAssertLessThan(fall.duration, BubbleBurst.duration)
+    // MARK: Waveform and lava
+
+    // The header leaves 60 points for its gear. Measure x from the page's middle.
+    private func spout(_ page: CGSize) -> CGRect {
+        let width = min(162, page.width - 306)
+        return CGRect(x: page.width / 2 - 60 - width, y: 4, width: width, height: 30)
+    }
+
+    private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        return view.subviews.lazy.compactMap { self.find(type, in: $0) }.first
+    }
+
+    func testLavaSinksSlowlyFromTheWaveformToTheMiddleOfThePage() throws {
+        for page in [CGSize(width: 380, height: 380), CGSize(width: 565, height: 759), CGSize(width: 930, height: 580)] {
+            let source = spout(page)
+            for turn in 0..<4 {
+                let drops = LavaFlow.pour(turn, from: source, page: page, at: 100)
+                XCTAssertEqual(drops.count, 5)
+                XCTAssertEqual(drops[0].first, 100)
+                for drop in drops {
+                    let first = try XCTUnwrap(drop.poses.first), last = try XCTUnwrap(drop.poses.last)
+                    XCTAssertTrue(source.contains(first.centre))
+                    XCTAssertTrue((page.height * 0.35...page.height * 0.85).contains(last.centre.y), "\(page) \(last.centre)")
+                    XCTAssertLessThan(abs(last.centre.x), abs(first.centre.x))
+                    XCTAssertTrue((14...17).contains(Double(drop.poses.count) * LavaFlow.step))
+                    // It grows out of the waveform and thins away. Nothing pops.
+                    XCTAssertLessThan(max(first.size.width, first.size.height), 0.5)
+                    XCTAssertLessThan(max(last.size.width, last.size.height), 0.5)
+                    XCTAssertGreaterThan(drop.poses.map(\.size.height).max()!, drop.radius * 0.95)
+                    for (before, after) in zip(drop.poses, drop.poses.dropFirst()) {
+                        XCTAssertGreaterThanOrEqual(after.centre.y, before.centre.y)
+                        let travel = hypot(after.centre.x - before.centre.x, after.centre.y - before.centre.y)
+                        XCTAssertLessThan(travel / CGFloat(LavaFlow.step), 100)
+                    }
+                }
             }
-            host.still = true
-            host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(host.layer?.sublayers?.count, 3)
-            for item in host.layer?.sublayers ?? [] {
-                XCTAssertNil(item.animationKeys())
-                XCTAssertNil(item.mask?.animationKeys())
+        }
+    }
+
+    func testGelClingsStretchesAndSplitsWithoutChangingItsOutlineParts() throws {
+        func parts(_ path: CGPath) -> [CGPathElementType] {
+            var found = [CGPathElementType]()
+            path.applyWithBlock { found.append($0.pointee.type) }
+            return found
+        }
+        for page in [CGSize(width: 565, height: 759), CGSize(width: 560, height: 660), CGSize(width: 930, height: 580)] {
+            let drops = LavaFlow.pour(0, from: spout(page), page: page, at: 0)
+            let strand = try XCTUnwrap(LavaFlow.necks(drops[0], drops[1]).first)
+            let outline = parts(strand.paths[0])
+            var clinging = [CGFloat](), parted = 0
+            for (index, path) in strand.paths.enumerated() {
+                // Core Animation can only blend paths with matching points.
+                XCTAssertEqual(parts(path), outline)
+                XCTAssertTrue(path.boundingBox.isNull || path.boundingBox.width.isFinite && path.boundingBox.height.isFinite)
+                let a = try XCTUnwrap(drops[0].pose(at: strand.first + index))
+                let b = try XCTUnwrap(drops[1].pose(at: strand.first + index))
+                let contact = LavaFlow.Contact(a, b)
+                let middle = CGPoint(x: a.centre.x + cos(contact.axis) * contact.seam,
+                                     y: a.centre.y + sin(contact.axis) * contact.seam)
+                if contact.gap > 2, contact.gap < contact.reach * 0.8, path.contains(middle) {
+                    clinging.append(contact.waist)
+                }
+                if contact.gap > contact.reach, !path.contains(middle) { parted += 1 }
             }
+            XCTAssertGreaterThan(clinging.count, 4, "A neck must bridge the open gap: \(page)")
+            XCTAssertLessThan(clinging.min()!, clinging.max()! * 0.7, "The neck must thin before it snaps")
+            XCTAssertGreaterThan(parted, 0, "The strand must split: \(page)")
+        }
+    }
+
+    func testNewGelMeetsGelFromEarlierClicks() {
+        let page = CGSize(width: 565, height: 759), source = spout(page)
+        let older = LavaFlow.pour(0, from: source, page: page, at: 0)
+        for delay in [2, 4, 12, 30] {
+            let alone = LavaFlow.pour(1, from: source, page: page, at: delay)
+            let together = LavaFlow.pour(1, from: source, page: page, at: delay, among: older)
+            var shift: CGFloat = 0
+            for (a, b) in zip(alone, together) {
+                for (p, q) in zip(a.poses, b.poses) {
+                    shift = max(shift, hypot(p.centre.x - q.centre.x, p.centre.y - q.centre.y))
+                }
+            }
+            XCTAssertGreaterThan(shift, 1, "Earlier gel must push or pull the new gel")
+            let shared = together.flatMap { drop in older.flatMap { LavaFlow.necks(drop, $0) } }
+            XCTAssertFalse(shared.isEmpty, "Clicks \(delay) ticks apart must cling together")
+        }
+    }
+
+    func testRapidClicksAddGelWithoutTouchingWhatIsAlreadyMoving() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 565, height: 759),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let lamp = LavaLamp.Host(frame: NSRect(x: 0, y: 0, width: 565, height: 759))
+        window.contentView = lamp
+        lamp.layoutSubtreeIfNeeded()
+        XCTAssertNil(lamp.hitTest(NSPoint(x: 400, y: 20)))
+        XCTAssertTrue(lamp.layer?.sublayers?.isEmpty ?? true, "The lamp costs nothing at rest")
+
+        func tracks(_ layer: CALayer) -> [String] {
+            (layer.animationKeys() ?? []).sorted().compactMap { key in
+                (layer.animation(forKey: key) as? CAKeyframeAnimation).map {
+                    "\(key) \($0.beginTime) \($0.duration) \($0.values?.count ?? 0) \($0.repeatCount)"
+                }
+            }
+        }
+        let source = spout(lamp.bounds.size).offsetBy(dx: lamp.bounds.midX, dy: 0)
+        let start = CACurrentMediaTime()
+        lamp.pour(from: source, at: start)
+        let first = try XCTUnwrap(lamp.shapes.sublayers) + (lamp.glows.sublayers ?? [])
+        let moving = first.map(tracks)
+        XCTAssertEqual(lamp.glows.sublayers?.count, 5)
+        XCTAssertGreaterThan(lamp.shapes.sublayers?.count ?? 0, 5, "Necks join the drops in one mask")
+        for layer in lamp.shapes.sublayers ?? [] {
+            let keys = layer.animationKeys() ?? []
+            XCTAssertEqual(Set(keys), layer is CAShapeLayer ? ["path"] : ["position", "transform"])
+            for key in keys {
+                let track = try XCTUnwrap(layer.animation(forKey: key))
+                XCTAssertEqual(track.repeatCount, 0)
+                XCTAssertTrue(track.isRemovedOnCompletion)
+            }
+        }
+        for click in 1...12 {
+            let previous = lamp.drops.count
+            lamp.pour(from: source, at: start + Double(click) * 0.1)
+            XCTAssertGreaterThan(lamp.drops.count, previous)
+            XCTAssertEqual(first.map(tracks), moving, "An earlier pour keeps its own clock and path")
+            XCTAssertTrue(first.allSatisfy { $0.superlayer != nil })
+        }
+        for click in 0..<60 { lamp.pour(from: source, at: start + 1.6 + Double(click) * 0.05) }
+        XCTAssertEqual(lamp.drops.count, LavaLamp.Host.capacity)
+        XCTAssertEqual(lamp.glows.sublayers?.count, LavaLamp.Host.capacity)
+        XCTAssertLessThanOrEqual(lamp.shapes.sublayers?.count ?? 0, LavaLamp.Host.capacity + LavaLamp.Host.bridges)
+        XCTAssertEqual(first.map(tracks), moving)
+
+        // Resizing carries the gel with the middle of the page.
+        let sheet = try XCTUnwrap(lamp.layer?.sublayers?.first)
+        window.setContentSize(NSSize(width: 720, height: 600))
+        XCTAssertEqual(lamp.bounds.size, CGSize(width: 720, height: 600))
+        lamp.needsLayout = true
+        lamp.layoutSubtreeIfNeeded()
+        XCTAssertTrue(lamp.layer?.sublayers?.first === sheet)
+        XCTAssertEqual(sheet.bounds, CGRect(x: -360, y: 0, width: 720, height: 600))
+        XCTAssertEqual(sheet.convert(CGPoint.zero, to: lamp.layer).x, 360, accuracy: 0.01)
+        XCTAssertEqual(first.map(tracks), moving)
+
+        // Spent gel makes room even before its completion arrives.
+        lamp.pour(from: source, at: start + 60)
+        XCTAssertEqual(lamp.drops.count, 5)
+        XCTAssertEqual(lamp.glows.sublayers?.count, 5)
+        window.contentView = NSView()
+        XCTAssertTrue(lamp.drops.isEmpty)
+        XCTAssertTrue(lamp.layer?.sublayers?.isEmpty ?? true)
+        XCTAssertTrue(lamp.shapes.sublayers?.isEmpty ?? true)
+    }
+
+    func testReducedMotionShowsOneStillFormAndEmptiesItself() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 565, height: 480),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let lamp = LavaLamp.Host(frame: NSRect(x: 0, y: 0, width: 565, height: 480))
+        window.contentView = lamp
+        lamp.layoutSubtreeIfNeeded()
+        let source = spout(lamp.bounds.size).offsetBy(dx: lamp.bounds.midX, dy: 0)
+        lamp.pour(from: source)
+        XCTAssertEqual(lamp.drops.count, 5)
+        lamp.style(still: true, dark: false)
+        XCTAssertTrue(lamp.drops.isEmpty, "Turning on the preference stops gel already moving")
+        lamp.pour(from: source)
+        lamp.pour(from: source)
+        XCTAssertEqual(lamp.drops.count, 3)
+        for layer in (lamp.shapes.sublayers ?? []) + (lamp.glows.sublayers ?? []) { XCTAssertNil(layer.animationKeys()) }
+        for pose in lamp.drops.flatMap(\.poses) {
+            XCTAssertLessThan(pose.centre.y + pose.size.height, source.maxY + 16, "Stay above the first words")
+        }
+        // Core Animation reports the end. There is no timer to fall back on.
+        for _ in 0..<50 where !lamp.drops.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(lamp.drops.isEmpty)
+        XCTAssertTrue(lamp.layer?.sublayers?.isEmpty ?? true)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    func testPrimaryTextStaysReadableThroughTheGel() throws {
+        func mix(_ top: [Double], _ amount: Double, _ base: [Double]) -> [Double] {
+            zip(top, base).map { $0 * amount + $1 * (1 - amount) }
+        }
+        func luminance(_ colour: [Double]) -> Double {
+            let linear = colour.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        for dark in [false, true] {
+            let ink = try VoiceMargin.gradient(dark: dark, frame: HChatFrame()).stops.map { stop -> [Double] in
+                let colour = try XCTUnwrap(NSColor(stop.color).usingColorSpace(.sRGB))
+                return [colour.redComponent, colour.greenComponent, colour.blueComponent].map { Double($0) }
+            }
+            let page: [Double] = dark ? [0.104, 0.144, 0.28] : [1, 1, 1]
+            let text = mix(dark ? [1, 1, 1] : [0, 0, 0], 0.85, page)
+            let veil = Double(LavaLamp.veil(dark: dark)), glow = Double(LavaLamp.glow(dark: dark))
+            for stop in ink {
+                for heart in [0, glow] {
+                    for gleam in [0, 0.33] {
+                        let gel = mix([0.77, 0.87, 1], gleam, mix(ink[2], heart, stop))
+                        let a = luminance(mix(gel, veil, page)), b = luminance(mix(gel, veil, text))
+                        let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                        XCTAssertGreaterThanOrEqual(ratio, 4.5, "dark \(dark), ink \(stop), heart \(heart), gleam \(gleam)")
+                    }
+                }
+            }
+        }
+    }
+
+    // Synthetic events go straight to the control in an offscreen panel. The
+    // panel records the native drag request before AppKit can track a pointer.
+    func testWaveformDragsOnTheFirstPressAndPoursOnlyOnAClick() async throws {
+        _ = NSApplication.shared
+        let panel = SettingsDragPanel(contentRect: NSRect(x: -20000, y: -20000, width: 162, height: 30),
+                                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        var pours = 0
+        let root = NSHostingView(rootView: WaveformButton { _ in pours += 1 }.frame(width: 162, height: 30))
+        root.sizingOptions = []
+        panel.contentView = root
+        panel.orderBack(nil) // Far off every display, so events can name their window.
+        for _ in 0..<4 {
+            root.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        let button = try XCTUnwrap(find(WaveformButton.Target.self, in: root))
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertTrue(button.acceptsFirstMouse(for: nil))
+        XCTAssertFalse(button.mouseDownCanMoveWindow)
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat = 15) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+        }
+        func check(_ expectedPours: Int, _ expectedDrags: Int, _ note: String, line: UInt = #line) {
+            XCTAssertEqual(pours, expectedPours, note, line: line)
+            XCTAssertEqual(panel.drags, expectedDrags, note, line: line)
+        }
+
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        check(0, 0, "A press alone does nothing")
+        button.mouseUp(with: try event(.leftMouseUp, 80))
+        check(1, 0, "A still click pours")
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        button.mouseDragged(with: try event(.leftMouseDragged, 81))
+        button.mouseUp(with: try event(.leftMouseUp, 81))
+        check(2, 0, "A tiny wobble is still a click")
+
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        button.mouseDragged(with: try event(.leftMouseDragged, 85))
+        check(2, 1, "The first real movement drags at once")
+        button.mouseDragged(with: try event(.leftMouseDragged, 99))
+        button.mouseUp(with: try event(.leftMouseUp, 99))
+        check(2, 1, "One press asks for one drag and never pours")
+
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        button.mouseDragged(with: try event(.leftMouseDragged, 88))
+        button.mouseDown(with: try event(.leftMouseDown, 40))
+        button.mouseUp(with: try event(.leftMouseUp, 40))
+        check(3, 2, "A drag can keep its release. The next click still works")
+        button.mouseUp(with: try event(.leftMouseUp, 40))
+        check(3, 2, "A stray release does nothing")
+        button.mouseDown(with: try event(.leftMouseDown, 150))
+        button.mouseUp(with: try event(.leftMouseUp, 175))
+        check(3, 2, "Releasing somewhere else is not a click")
+
+        button.mouseDown(with: try event(.leftMouseDown, 161))
+        button.mouseUp(with: try event(.leftMouseUp, 163))
+        check(3, 2, "A tiny movement off the edge cancels the click")
+        button.performClick(nil)
+        check(4, 2, "The keyboard uses the native button action")
+        XCTAssertTrue(button.accessibilityPerformPress())
+        for _ in 0..<20 where pours < 5 { try await Task.sleep(for: .milliseconds(20)) }
+        check(5, 2, "Accessibility Press pours once")
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        button.isEnabled = false
+        button.mouseDragged(with: try event(.leftMouseDragged, 120))
+        XCTAssertFalse(button.accessibilityPerformPress())
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        button.mouseUp(with: try event(.leftMouseUp, 80))
+        check(5, 2, "A disabled waveform ignores the press")
+        button.isEnabled = true
+        button.mouseDown(with: try event(.leftMouseDown, 80))
+        panel.contentView = NSView()
+        button.mouseUp(with: try event(.leftMouseUp, 80))
+        check(5, 2, "Leaving the window forgets the press")
+    }
+
+    // Optional visual check. Put an empty `lava-frames` marker in the capture
+    // directory. Pose the real layers from their own keyframes over a real page,
+    // for three clicks in both appearances. The compositor still needs a live look.
+    func testLavaFramesOverThePageWithoutOpeningAWindow() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["HCHAT_COMMAND_SETTINGS_CAPTURE_DIR"], let root = env["HCHAT_CONTROL_FIXTURE_HOME"],
+              root == env["CFFIXED_USER_HOME"], FileManager.default.fileExists(atPath: root + "/control-fixture-owner"),
+              FileManager.default.fileExists(atPath: dir + "/lava-frames") else { return }
+        _ = NSApplication.shared
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
+                      NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, "Decorative motion is disabled")
+        func pose(_ layer: CALayer, at time: CFTimeInterval) {
+            for key in layer.animationKeys() ?? [] {
+                guard let track = layer.animation(forKey: key) as? CAKeyframeAnimation, track.repeatCount == 0,
+                      let property = track.keyPath, let values = track.values else { continue }
+                let index = Int(((time - track.beginTime) / LavaFlow.step).rounded())
+                if let shape = layer as? CAShapeLayer {
+                    let paths = values as? [CGPath] ?? []
+                    shape.path = paths.indices.contains(index) ? paths[index] : nil
+                } else {
+                    layer.setValue(values[min(values.count - 1, max(0, index))], forKeyPath: property)
+                }
+            }
+            if let mask = layer.mask { pose(mask, at: time) }
+            for child in layer.sublayers ?? [] { pose(child, at: time) }
+        }
+        for dark in [false, true] {
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 565, height: 660),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let view = NSHostingView(rootView: Form {
+                ForEach(0..<5) { group in
+                    Section("Commands", symbol: "waveform") {
+                        ForEach(0..<3) { row in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Switch audio \(group * 3 + row + 1)")
+                                Text("Switch output, switch speakers").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }.hchatForm().modifier(HChatHeaderBar(title: AppVersion.windowTitle, settings: { XCTFail() }))
+                .environment(\.colorScheme, dark ? .dark : .light))
+            window.contentView = view
+            for _ in 0..<8 {
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            let button = try XCTUnwrap(find(WaveformButton.Target.self, in: view))
+            let lamp = try XCTUnwrap(find(LavaLamp.Host.self, in: view))
+            XCTAssertEqual(lamp.dark, dark)
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            func capture() throws -> Data {
+                view.cacheDisplay(in: view.bounds, to: image)
+                return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            }
+            let empty = try capture()
+            let start = CACurrentMediaTime()
+            let source = lamp.convert(button.bounds, from: button)
+            for click in [0, 0.5, 3] { lamp.pour(from: source, at: start + click) }
+            let gel = try XCTUnwrap(lamp.layer?.sublayers?.first)
+            for frame in 0..<104 {
+                try autoreleasepool {
+                    let time = Double(frame) * 0.2
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    pose(gel, at: start + time)
+                    CATransaction.commit()
+                    let png = try capture()
+                    if frame == 20 { XCTAssertNotEqual(png, empty, "The gel must be drawn over the page") }
+                    try png.write(to: URL(fileURLWithPath: dir)
+                        .appendingPathComponent(String(format: "lava-%@-%03d.png", dark ? "night" : "day", frame)))
+                }
+            }
+            XCTAssertFalse(window.isVisible)
         }
     }
 

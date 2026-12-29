@@ -40,7 +40,7 @@ Read [LEARNINGS.md](../../../LEARNINGS.md) before fragile changes. Inspect the a
 
 ## Home and settings design
 
-- User-requested — 2026-12-29. Keep the full-size waveform, blue gear and title together on Home and the matching header in Settings. For Magic Wand’s “one click and drag header” use [the public drag marker](https://github.com/EthanSK/magic-wand/blob/main/magic-wand/WINDOW_DRAG.md) on the existing title and empty space. Never shrink the controls or add a strip to make room for dragging. Check both mouse and Accessibility hits separately from the waveform, gear, window buttons and scrolling page.
+- User-requested — 2026-12-29. Keep the full-size waveform, blue gear and title together on Home and the matching header in Settings. Follow [Magic Wand’s public drag guide](https://github.com/EthanSK/magic-wand/blob/main/magic-wand/WINDOW_DRAG.md) on the existing title, empty space and waveform. Never shrink the controls or add a strip. A click on the waveform adds more slow, interacting gel bubbles. Dragging it on the first press moves the window without releasing bubbles. Check immediate movement and a short hold, the mouse and Accessibility targets, keyboard activation, the gear, window buttons and scrolling page.
 
 - User-requested — 2026-12-26. “Make relevant commands be grouped near each other.” Keep Codex Voice beside Codex Model Bar, and Philips Hue beside Lights Action. Check the displayed order and the group picker together, preserving the user’s own placements. Keep related shared audio settings together under Integrations. Put Remove command inside each command’s settings and show Restore on the group only when useful. Keep status and Last command visible. Put explanations behind a labelled info button.
 

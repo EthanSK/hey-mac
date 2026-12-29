@@ -32,10 +32,10 @@ import XCTest
                 window.title = title
                 let host = controller.view
                 let frame = try XCTUnwrap(host.superview)
-                func waveform(in view: NSView) -> NSView? {
-                    if view is WaveformButton.Target { return view }
+                func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+                    if let match = view as? T { return match }
                     for child in view.subviews {
-                        if let button = waveform(in: child) { return button }
+                        if let match = find(type, in: child) { return match }
                     }
                     return nil
                 }
@@ -47,7 +47,7 @@ import XCTest
                     }
                     XCTAssertFalse(window.isVisible)
                     XCTAssertEqual(window.frame.width, width, accuracy: 0.5)
-                    let wave = try XCTUnwrap(waveform(in: host))
+                    let wave = try XCTUnwrap(find(WaveformButton.Target.self, in: host))
                     let waveFrame = wave.convert(wave.bounds, to: nil)
                     func hit(_ rect: NSRect) -> NSView? {
                         frame.hitTest(frame.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil))
@@ -77,12 +77,37 @@ import XCTest
                         XCTAssertFalse((ax as? NSView) === drag)
                     }
                     XCTAssertTrue(window.isMovable)
-                    (wave as? WaveformButton.Target)?.performClick(nil)
+                    // Magic Wand reads the element it hits, not an ancestor. The
+                    // waveform is its own marked button beside the title.
+                    let middle = CGPoint(x: waveFrame.midX, y: waveFrame.midY)
+                    let control = window.accessibilityHitTest(window.convertPoint(toScreen: middle))
+                    let marked = try XCTUnwrap(control as? NSAccessibilityProtocol, "Waveform hit: \(String(describing: control))")
+                    XCTAssertEqual(marked.accessibilityIdentifier(), "MagicWand.WindowDrag")
+                    XCTAssertEqual(marked.accessibilityRole(), .button)
+                    XCTAssertEqual(marked.accessibilityLabel(), "Pour blue lava")
+                    XCTAssertTrue(wave.acceptsFirstMouse(for: nil))
+                    XCTAssertFalse(wave.mouseDownCanMoveWindow)
+                    // The lamp covers the header and page. It pours from the
+                    // drawn waveform at this width and never takes a click.
+                    let lamp = try XCTUnwrap(find(LavaLamp.Host.self, in: host))
+                    XCTAssertTrue(lamp.convert(lamp.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(waveFrame))
+                    wave.performClick(nil)
+                    XCTAssertFalse(lamp.drops.isEmpty)
+                    if !lamp.still {
+                        let start = try XCTUnwrap(lamp.drops.last?.poses.first?.centre)
+                        let spout = lamp.convert(waveFrame, from: nil)
+                        XCTAssertTrue(spout.contains(CGPoint(x: start.x + lamp.bounds.midX, y: start.y)))
+                    }
+                    XCTAssertTrue(hit(waveFrame) === wave)
+                    XCTAssertTrue(hit(heading) === drag)
                     if !settings {
                         let gear = NSRect(x: width - 29, y: waveFrame.midY - 1, width: 2, height: 2)
                         let target = try XCTUnwrap(hit(gear))
                         XCTAssertTrue(target === host || target.isDescendant(of: host))
                         XCTAssertFalse(target is HChatWindowDragArea.Area)
+                        XCTAssertFalse(target === wave)
+                        let ax = window.accessibilityHitTest(window.convertPoint(toScreen: CGPoint(x: gear.midX, y: gear.midY)))
+                        XCTAssertNotEqual((ax as? NSAccessibilityProtocol)?.accessibilityIdentifier(), HChatWindowDragArea.marker)
                     }
                     XCTAssertTrue(window.titlebarAppearsTransparent)
                     for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {

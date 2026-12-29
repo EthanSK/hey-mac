@@ -1060,6 +1060,8 @@ struct HChatGear: View {
 // The same native window drag works behind a settings card. Keep interactive
 // controls on top and notification-only diagnostics scoped to their panel. — GPT-6.3 Astra
 struct HChatWindowDragArea: NSViewRepresentable {
+    // Magic Wand looks for this on the exact view that starts the drag.
+    static let marker = "MagicWand.WindowDrag"
     let title: String
     var reply = false
     final class Area: NSView {
@@ -1078,7 +1080,7 @@ struct HChatWindowDragArea: NSViewRepresentable {
         // actually receives this press, even above a SwiftUI scroll view.
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.init(rawValue: "AXHeading"))
-        view.setAccessibilityIdentifier("MagicWand.WindowDrag")
+        view.setAccessibilityIdentifier(Self.marker)
         return view
     }
     func updateNSView(_ view: Area, context: Context) {
@@ -1110,7 +1112,7 @@ struct HChatWindowHeader: View {
     let title: String
     var height = WindowTitlebarAlignment.compactHeight
     var settings: (() -> Void)?
-    var releaseBubbles: () -> Void = {}
+    var pourLava: (NSView) -> Void = { _ in }
     var body: some View {
         let parts = title.components(separatedBy: " · ")
         HeaderLayout {
@@ -1135,7 +1137,7 @@ struct HChatWindowHeader: View {
             }
             .brightness(scheme == .dark ? 0.24 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay { WaveformButton(action: releaseBubbles) }
+            .overlay { WaveformButton(action: pourLava) }
         }
         .padding(.trailing, settings == nil ? 16 : 60)
         .frame(height: height)
