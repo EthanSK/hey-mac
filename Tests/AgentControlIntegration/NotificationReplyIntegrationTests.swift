@@ -1764,6 +1764,21 @@ import SwiftUI
                 XCTAssertEqual(other.optionalFields["seconds"]?.schema["minimum"] as? Int, 1)
                 XCTAssertEqual(other.optionalFields["seconds"]?.schema["maximum"] as? Int, 3600)
                 XCTAssertEqual(other.fields.keys.sorted(), ["command"])
+            } else if name == "hue.targets" || name == "hue.adjust" {
+                // A Hue room or zone is optional for both discovery and adjustment.
+                XCTAssertEqual(other.optionalFields.keys.sorted(), ["group"])
+                let group = try XCTUnwrap(other.optionalFields["group"]?.schema)
+                XCTAssertEqual(group["type"] as? String, "string")
+                XCTAssertEqual(group["maxLength"] as? Int, 32_768)
+                if name == "hue.targets" {
+                    XCTAssertEqual(other.kind, "read")
+                    XCTAssertTrue(other.fields.isEmpty)
+                } else {
+                    XCTAssertEqual(other.kind, "action")
+                    XCTAssertEqual(other.fields.keys.sorted(), ["control", "value"])
+                    XCTAssertEqual(other.fields["control"]?.schema["enum"] as? [String], ["brightness", "colour"])
+                    XCTAssertEqual(other.fields["value"]?.schema["type"] as? String, "string")
+                }
             } else {
                 XCTAssertTrue(other.optionalFields.isEmpty, "Existing strict schema changed: \(name)")
             }
