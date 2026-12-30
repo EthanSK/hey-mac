@@ -1,4 +1,15 @@
 import Foundation
+import CryptoKit
+
+extension HueChange {
+    // An unknown spoken name may include unrelated speech. Keep it out of
+    // the on-disk fallback journal while still distinguishing each target.
+    var journalTarget: String {
+        guard let groupName else { return receipt }
+        let token = SHA256.hash(data: Data(groupName.precomposedStringWithCanonicalMapping.utf8))
+        return adjustment.receipt + "@" + Data(token).base64EncodedString()
+    }
+}
 
 // One owner for “light brightness plus ten” and “light colour blue”, from
 // speech or agent control. The Hue helper selects the lamps and verifies them.
@@ -27,6 +38,8 @@ import Foundation
     struct Request: Encodable {
         let control: String
         let expires: Double
+        var group: String?
+        var groupID: UUID?
         var level: Int?
         var delta: Int?
         var xy: [Double]?
@@ -38,10 +51,27 @@ import Foundation
         let count: Int
         let before: Snapshot?
         let after: Snapshot?
+        var groupID: UUID?
+        var groupName: String?
+
+        func matches(_ group: String?) -> Bool {
+            guard let group else { return groupID == nil && groupName == nil }
+            return groupID != nil && groupName.flatMap(HueGroup.key) == group
+        }
     }
 
     private let send: (Request, SpokenDispatchPermission?) async throws -> Response
-    private var history = AdjustmentHistory<PhraseSlot, Snapshot>()
+    private struct Control: Equatable {
+        let slot: PhraseSlot
+        let group: String?
+    }
+    // Two groups may have identical lamps today. Keep the bridge identity as
+    // well as the name so a renamed/replaced group cannot inherit an undo.
+    private struct State: Equatable {
+        let groupID: UUID?
+        let lamps: Snapshot
+    }
+    private var history = AdjustmentHistory<Control, State>()
     private var busy = false
     init(send: @escaping (Request, SpokenDispatchPermission?) async throws -> Response = { request, permission in
         guard let helper = MicLightHelper.installed() else { throw MicLightHelper.Failure.missing }
@@ -59,37 +89,50 @@ import Foundation
         }
         busy = true
         defer { busy = false }
-        var request = Request(control: slot == .lightBrightnessPhrase ? "brightness" : "colour", expires: expires)
-        switch change {
+        let key = Control(slot: slot, group: change.groupName)
+        let brightness = slot == .lightBrightnessPhrase
+        // A new operation name is essential. Older helpers would ignore a
+        // group field on an ordinary request and change the whole home.
+        let control = key.group == nil ? (brightness ? "brightness" : "colour")
+                                       : (brightness ? "groupBrightness" : "groupColour")
+        var request = Request(control: control, expires: expires, group: key.group)
+        switch change.adjustment {
+        case .group: return .refused("Choose one Hue room or zone.")
         case .level(.absolute(let amount)): request.level = amount
         case .level(.relative(let amount)), .rotate(let amount): request.delta = amount
         case .shade(let colour): request.xy = colour.xy
         case .history(let step):
-            guard let move = history.transition(step, on: slot) else {
+            guard let move = history.transition(step, on: key) else {
                 return .refused(AdjustmentHistoryError.empty.message)
             }
-            request.expected = move.expected
-            request.target = move.target
+            request.groupID = move.expected.groupID
+            request.expected = move.expected.lamps
+            request.target = move.target.lamps
         }
         let answer = await run(request, permission: permission)
         guard case .success(let reply) = answer else { return refusal(answer) }
-        guard let before = reply.before, let after = reply.after, !before.isEmpty,
+        guard reply.matches(key.group), let before = reply.before, let after = reply.after, !before.isEmpty,
               before.count == reply.count, before.map(\.id) == after.map(\.id),
               Set(before.map(\.id)).count == before.count else { return .unknown }
-        if case .history(let step) = change {
-            guard history.confirm(step, on: slot, from: before, to: after) else { return .unknown }
+        let prior = State(groupID: reply.groupID, lamps: before)
+        let current = State(groupID: reply.groupID, lamps: after)
+        if case .history(let step) = change.adjustment {
+            guard history.confirm(step, on: key, from: prior, to: current) else { return .unknown }
         } else {
-            history.record(slot, from: before, to: after)
+            history.record(key, from: prior, to: current)
         }
         let count = reply.count
         return Result(confirmed: true, attempted: before != after,
-                      message: "\(slot.settingsTitle) · \(count) \(count == 1 ? "light" : "lights")", count: count)
+                      message: "\(reply.groupName ?? slot.settingsTitle) · \(count) \(count == 1 ? "light" : "lights")", count: count)
     }
 
-    func inspect(expires: Double) async -> Result {
-        let answer = await run(Request(control: "inspect", expires: expires))
+    func inspect(expires: Double, group: String? = nil) async -> Result {
+        let key = group.flatMap(HueGroup.key)
+        guard group == nil || key != nil else { return .refused("Choose one Hue room or zone.") }
+        let answer = await run(Request(control: key == nil ? "inspect" : "inspectGroup", expires: expires, group: key))
         guard case .success(let reply) = answer else { return refusal(answer) }
-        return Result(confirmed: true, attempted: false, message: "Hue Bridge connected.", count: reply.count)
+        guard reply.matches(key) else { return .refused("Couldn’t verify the Hue group.") }
+        return Result(confirmed: true, attempted: false, message: reply.groupName ?? "Hue Bridge connected.", count: reply.count)
     }
 
     private enum Answer { case success(Response), failure(Result) }
@@ -102,11 +145,14 @@ import Foundation
             let reply = try await send(request, permission)
             switch reply.status {
             case "ok": return .success(reply)
+            case "group": return .failure(.refused("Couldn’t use that Hue room or zone. Check its name and access."))
             case "changed": return .failure(.refused("Lights changed since the last command."))
             case "empty": return .failure(.refused("No available Hue lights are on."))
             case "busy": return .failure(.refused("Pause lighting effects first."))
             case "expired": return .failure(.refused("Light command expired."))
-            case "unavailable": return .failure(.refused("Check the Hue Bridge connection."))
+            case "unavailable":
+                return .failure(.refused(request.group == nil ? "Check the Hue Bridge connection."
+                    : "Check the Hue Bridge connection and update your Hue controller."))
             default: return .failure(.unknown)
             }
         } catch is CancellationError {

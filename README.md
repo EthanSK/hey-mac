@@ -301,9 +301,10 @@ Alarms are left alone. If an alert might not be a timer, Hey Mac asks you to sto
 
 In **Home → Commands → Philips Hue**, adjust the available lights that are already on. Use the [Hue Bridge setup in Lights Action settings](#lights-action) in Hey Mac, or keep your existing compatible Hue controller. Pause lighting effects first.
 
+- **Set kitchen lights brightness plus ten** raises only the kitchen lights. **Set living room lights brightness minus forty** lowers each by 40 percentage points. Say the name of any one Hue room or zone before “lights”. **Set kitchen lights colour blue** works the same way. If several groups share the name or there’s no match, nothing changes.
 - **Light brightness plus ten** raises each light by ten percentage points. **Light brightness minus five** lowers each by five. **Set light brightness to forty** sets them all to 40%. The range is 1 to 100.
 - **Light colour blue** or **Set light colour to warm white** changes the colour of compatible bulbs. **Light colour plus ten** moves each a tenth of a turn around the colour wheel. **Light colour minus ten** goes the other way.
-- **Light brightness undo** and **Light colour redo** step through separate histories while Hey Mac is open. A manual change or different set of lights prevents an older change from being applied.
+- **Light brightness undo** and **Light colour redo** step through separate histories while Hey Mac is open. Include the same group name to undo a group change, as in **Kitchen lights brightness undo**. A manual change or different set of lights prevents an older change from being applied.
 
 These commands leave power, protected rooms and lighting scenes alone. They flash the artwork in Hey Mac without sending a separate command flash to your lights.
 

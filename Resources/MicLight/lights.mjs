@@ -5,26 +5,46 @@ import {existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'no
 import {hostname} from 'node:os';
 import {protectedRoom} from './accent.mjs';
 
+// “Set kitchen lights brightness plus ten” changes one Hue room or zone. It has
+// its own control names because an older helper refuses those. The same helper
+// would ignore a group on an ordinary control and change every light.
+const groupControls = new Map([
+  ['inspectGroup','inspect'], ['groupBrightness','brightness'], ['groupColour','colour']
+]);
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+
 export async function adjustLights(command, {hue, policy = {}, root, now = Date.now}) {
   const active = root + '/active.json';
-  const inspect = command.control === 'inspect';
-  const brightness = command.control === 'brightness';
+  const scoped = groupControls.has(command.control);
+  const control = groupControls.get(command.control) ?? command.control;
+  const inspect = control === 'inspect';
+  const brightness = control === 'brightness';
   const result = (status, count = 0) => ({status, count});
   const expired = () => !Number.isFinite(command.expires) || now() >= command.expires * 1000;
   if (expired()) return result('expired');
+  // A group control needs a name and an ordinary control can't have one.
+  // Refuse a mixture before it can reach every light.
+  if (scoped ? !words(command.group) : 'group' in command || 'groupID' in command) return result('group');
   if (existsSync(active)) return result('busy');
   let lock, attempted = false;
   try {
-    assert(inspect || brightness || command.control === 'colour');
-    const [zone, rooms, radio, entertainment, scenes, schedules, lamps] = await Promise.all([
-      policy.zone?.(hue), hue('room'), hue('zigbee_connectivity'),
+    assert(inspect || brightness || control === 'colour');
+    // Find the group in the same reading as the rooms that protect its lamps.
+    const layout = async () => {
+      const [rooms, zones] = await Promise.all([hue('room'), scoped ? hue('zone') : []]);
+      return {rooms, group:scoped ? named(command, [...rooms, ...zones], policy) : undefined};
+    };
+    const [zone, {rooms, group}, radio, entertainment, scenes, schedules, lamps] = await Promise.all([
+      policy.zone?.(hue), layout(), hue('zigbee_connectivity'),
       hue('entertainment_configuration'), hue('scene'), hue('smart_scene'), hue('light')
     ]);
+    if (scoped && !group) return result('group');
     if (entertainment.some(item => item.status === 'active') ||
         scenes.some(scene => scene.status?.active === 'dynamic_palette') ||
         schedules.some(scene => scene.state === 'active')) return result('busy');
-    const allowed = eligible(lamps, rooms, radio, zone, policy);
-    if (inspect) return result('ok', allowed.length);
+    const allowed = eligible(lamps, rooms, radio, zone, policy, group);
+    const scope = group && {groupID:group.id, groupName:group.metadata.name};
+    if (inspect) return {...result('ok', allowed.length), ...scope};
     const supported = l => brightness ? Number.isFinite(l.dimming?.brightness) : l.color?.gamut && l.color.xy;
     const targets = allowed.filter(supported);
     if (!targets.length) return result('empty');
@@ -33,10 +53,10 @@ export async function adjustLights(command, {hue, policy = {}, root, now = Date.
     const restoring = command.expected !== undefined;
     if (restoring && (!matches(before, command.expected, true) ||
         command.target?.length !== before.length)) return result('changed');
-    const desired = targets.map((l, i) => restoring ? command.target[i] : adjust(l, command));
+    const desired = targets.map((l, i) => restoring ? command.target[i] : adjust(l, command, brightness));
     const plan = targets.flatMap((lamp, i) => {
       const target = desired[i];
-      assert(target.id.toLowerCase() === lamp.id.toLowerCase() && /^[a-f0-9-]{36}$/i.test(lamp.id));
+      assert(target.id.toLowerCase() === lamp.id.toLowerCase() && uuid.test(lamp.id));
       const payload = fields(target, brightness);
       if (same(before[i], target, true)) return [];
       return [{id: lamp.id, payload}];
@@ -49,7 +69,14 @@ export async function adjustLights(command, {hue, policy = {}, root, now = Date.
       try { writeFileSync(active,token,{flag:'wx',mode:0o600}); }
       catch (error) { if(error.code==='EEXIST')return result('busy'); throw error; }
       lock = token;
-      const fresh = eligible(await hue('light'), rooms, radio, zone, policy).filter(supported);
+      // A lamp can leave the group, or the name can move to another one, while
+      // we wait. Read a named group again before the first write.
+      const [current, latest, area, connectivity] = await Promise.all([
+        hue('light'), scoped ? layout() : {rooms}, scoped ? policy.zone?.(hue) : zone,
+        scoped ? hue('zigbee_connectivity') : radio
+      ]);
+      if (latest.group?.id !== group?.id) return result('group');
+      const fresh = eligible(current, latest.rooms, connectivity, area, policy, latest.group).filter(supported);
       if (!matches(before, fresh.map(l => sample(l, brightness)), true))
         return result('changed');
       if (expired()) return result('expired');
@@ -66,14 +93,41 @@ export async function adjustLights(command, {hue, policy = {}, root, now = Date.
       return sample(current,brightness);
     });
     if (!matches(after, desired, restoring)) return result('unknown');
-    return {...result('ok',after.length),before,after};
+    return {...result('ok',after.length),before,after,...scope};
   } catch { return result(attempted ? 'unknown' : 'unavailable'); }
   finally {
     if (lock && existsSync(active) && readFileSync(active,'utf8') === lock) unlinkSync(active);
   }
 }
 
-function eligible(lamps, rooms, radio, zone, policy) {
+// The same words as PhraseMatcher.words in Swift, which checks the reply's name
+// again after a write. Swift lowercases one scalar at a time and treats both
+// ways of writing an accent as equal.
+function words(text) {
+  if (typeof text !== 'string') return '';
+  const lower = Array.from(text, c => c.toLowerCase()).join('').normalize();
+  const tokens = lower.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  // Include “The Den” when matching “Den” and refuse a collision with either.
+  if (tokens.length > 1 && tokens[0] === 'the') tokens.shift();
+  return tokens.join(' ');
+}
+
+// Exactly one room or zone may have the spoken name. Count every match before
+// checking protection, so a zone can't stand in for a hallway with that name.
+function named({group,groupID,expected,target}, places, policy) {
+  const spoken = words(group);
+  const found = places.filter(place => words(place.metadata.name) === spoken);
+  const [place] = found;
+  if (found.length !== 1 || protectedRoom(place,policy)) return undefined;
+  assert(uuid.test(place.id));
+  // Undo belongs to the group it changed, not to a later one with that name.
+  const restoring = [groupID,expected,target].some(value => value !== undefined);
+  if (restoring && (!Array.isArray(expected) || !Array.isArray(target) ||
+      typeof groupID !== 'string' || groupID.toLowerCase() !== place.id.toLowerCase())) return undefined;
+  return place;
+}
+
+function eligible(lamps, rooms, radio, zone, policy, group) {
   const owners = new Set(), excluded = new Set();
   for (const room of rooms) {
     const ids = protectedRoom(room,policy) ? excluded : owners;
@@ -81,8 +135,11 @@ function eligible(lamps, rooms, radio, zone, policy) {
   }
   const online = new Set(radio.filter(r=>r.status==='connected').map(r=>r.owner.rid));
   const members = zone && new Set(zone.children.filter(c=>c.rtype==='light').map(c=>c.rid));
+  // Hue lists devices in a room and lights in a zone.
+  const inGroup = l => !group || group.children.some(c =>
+    (c.rtype==='device' && c.rid===l.owner.rid) || (c.rtype==='light' && c.rid===l.id));
   return lamps.filter(l => owners.has(l.owner.rid) && !excluded.has(l.owner.rid) && online.has(l.owner.rid)
-    && (!members || members.has(l.id)) && l.on?.on && l.mode === 'normal' && l.dynamics?.status === 'none'
+    && (!members || members.has(l.id)) && inGroup(l) && l.on?.on && l.mode === 'normal' && l.dynamics?.status === 'none'
     && (l.effects_v2?.status?.effect ?? l.effects?.status ?? 'no_effect') === 'no_effect')
     .sort((a,b)=>a.id.localeCompare(b.id));
 }
@@ -118,11 +175,11 @@ function fields(value,brightness) {
   return {color:{xy:{x,y}}};
 }
 
-function adjust(lamp, change) {
+function adjust(lamp, change, brightness) {
   const {id} = lamp;
   const {delta,level} = change;
   if (delta != null) assert(Number.isInteger(delta) && delta!==0 && Math.abs(delta)<=100);
-  if (change.control === 'brightness') {
+  if (brightness) {
     const value = delta == null ? level : lamp.dimming.brightness + delta;
     assert(Number.isFinite(value));
     return {id,level:Math.max(1,lamp.dimming.min_dim_level ?? 0, Math.min(100,value))};

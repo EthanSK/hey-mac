@@ -235,6 +235,20 @@ import Foundation
         // expectation. Colour means heard; none of this admits or runs a command. — Claude Opus 5.5
         PhraseHighlights.valueArguments = { text, patterns in ValueArgumentEvidence.arguments(in: text, patterns: patterns) }
         PhraseHighlights.argumentSpans = CommandArgumentPresentation.spans
+        let groupedLights = ["Set lights brightness", "Lights brightness"].map {
+            PhrasePattern(text: $0, similar: false, slot: .lightBrightnessPhrase)
+        }
+        for (text, expected) in [
+            ("Set Kitchen lights brightness plus ten", "[Set Kitchen lights brightness] {plus ten}"),
+            ("Set Living Room lights brightness minus forty", "[Set Living Room lights brightness] {minus forty}"),
+            ("Kitchen lights brightness undo", "[Kitchen lights brightness] {undo}"),
+            ("Set Kitchen lights brightness minus feel forty", "[Set Kitchen lights brightness] minus feel forty"),
+            ("Set Kitchen lightsbrightness plus ten", "[Set Kitchen lightsbrightness] {plus ten}"),
+            ("Lights brightness plus ten", "[Lights brightness] {plus ten}")
+        ] {
+            let result = PhraseHighlights.runs(in: text, phrase: "", similar: false, patterns: groupedLights)
+            check(marked(result) == expected, "Hue scope " + marked(result) + " expected " + expected)
+        }
         let speaker = PhrasePattern(text: "Switch audio headset", similar: false, targetOwner: "speaker:Headset")
             .presentingDestination(prefix: "Switch audio", connector: "")
         let speakerTo = PhrasePattern(text: "Switch audio to headset", similar: false, targetOwner: "speaker:Headset")

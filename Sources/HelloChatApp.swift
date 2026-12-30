@@ -162,8 +162,8 @@ import Darwin
                 else if let volume = Int(supplied), (0...100).contains(volume) { target = String(volume) }
                 else { print("invalid"); exit(2) }
             case PhraseSlot.lightBrightnessPhrase.rawValue, PhraseSlot.lightColourPhrase.rawValue:
-                guard let slot = PhraseSlot(rawValue: action), HueChange.fromReceipt(supplied, slot: slot) != nil else { print("invalid"); exit(2) }
-                target = supplied
+                guard let slot = PhraseSlot(rawValue: action), let change = HueChange.fromReceipt(supplied, slot: slot) else { print("invalid"); exit(2) }
+                target = change.journalTarget
             case PhraseSlot.startTimerPhrase.rawValue:
                 // The receipt is the whole length in seconds.
                 guard let seconds = Int(supplied), seconds >= 0 else { print("invalid"); exit(2) }
@@ -1767,7 +1767,8 @@ private extension PhraseSlot {
         case .startTimerPhrase: return "Starts a timer in the Mac’s Clock app. Say “Start timer five” for five minutes, or add seconds, minutes or hours. Choose a length under 24 hours. Clock can open behind your other windows. Needs Accessibility access."
         case .stopTimerPhrase, .stopNamedTimerPhrase: return "Stops a ringing timer first, even one you started in Clock. Otherwise, it cancels the only running timer. With several, say “Stop named timer” and its name. Alarms aren’t touched. Needs Accessibility access."
         case .lightBrightnessPhrase, .lightColourPhrase:
-            return (example ?? "") + " Only lights that are on and available change. Pause lighting effects first."
+            let spoken = self == .lightBrightnessPhrase ? "Set kitchen lights brightness plus ten" : "Set kitchen lights colour blue"
+            return (example ?? "") + " To change one Hue room or zone, say its name, as in “" + spoken + "”. Only lights that are on and available change. Pause lighting effects first."
         case .outputVolumePhrase: return "Sets the current Mac output volume from 0 to 100. \(PhraseSlot.volumeChangeHelp) \(PhraseSlot.outputVolumePhrase.historyHelp) Microphone, alerts, playback and output selection aren’t changed. Outputs without software volume keep their own volume control."
         case .spotifyVolumePhrase: return "Sets Spotify’s volume from 0 to 100. \(PhraseSlot.volumeChangeHelp) \(PhraseSlot.spotifyVolumePhrase.historyHelp) During Voice, Normal restores the saved pre-chat volume; Lower or Lowered uses your maximum volume during Voice. Spotify must already be running. System volume and playback aren’t changed."
         }

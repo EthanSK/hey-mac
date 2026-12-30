@@ -380,17 +380,22 @@ import Foundation
             }
             return .init(result == .volume(percent) ? .confirmed : (result == .unconfirmed ? .unknown : .unavailable), message: YouTubeVolumeReply.summary(result))
         }
-        add("hue.targets") { [model] request in
-            let result = await model.hueLights.inspect(expires: request.expires)
+        operations["hue.targets"] = Operation(kind: "read", fields: [:], optionalFields: ["group": .text]) { [model] request in
+            let result = await model.hueLights.inspect(expires: request.expires, group: request.arguments["group"] as? String)
             return .init(result.confirmed ? .confirmed : .unavailable, ["lights": result.count], message: result.message)
         }
-        add("hue.adjust", "action", ["control": .oneOf(["brightness", "colour"]), "value": .text]) { [model] request in
+        operations["hue.adjust"] = Operation(kind: "action", fields: ["control": .oneOf(["brightness", "colour"]), "value": .text],
+                                              optionalFields: ["group": .text]) { [model] request in
             let slot: PhraseSlot = request.string("control") == "brightness" ? .lightBrightnessPhrase : .lightColourPhrase
-            guard let change = HueChange.fromReceipt(request.string("value"), slot: slot) else {
+            guard var change = HueChange.fromReceipt(request.string("value"), slot: slot), change.groupName == nil else {
                 throw HControlFailure.invalid("Use a level, a colour name, relative:10, relative:-10, undo or redo.")
             }
             guard model.commandAvailability.isEnabled(slot) else { return .init(.unavailable, message: "Command is off.") }
             try request.checkExpiry()
+            if let name = request.arguments["group"] as? String {
+                guard let key = HueGroup.key(name) else { throw HControlFailure.invalid("Choose one Hue room or zone.") }
+                change = .group(key, change)
+            }
             let result = await model.hueLights.apply(change, slot: slot, expires: request.expires)
             return .init(result.confirmed ? .confirmed : (result.attempted ? .unknown : .unavailable),
                          ["lights": result.count], message: result.message)

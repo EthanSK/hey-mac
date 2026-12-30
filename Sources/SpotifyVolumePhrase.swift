@@ -565,9 +565,20 @@ enum HueColour: String, CaseIterable {
 }
 
 enum HueChange: Equatable {
+    indirect case group(String, HueChange)
+
+    var adjustment: HueChange {
+        if case .group(_, let change) = self { return change }
+        return self
+    }
+    var groupName: String? {
+        if case .group(let name, _) = self { return name }
+        return nil
+    }
     case level(VolumeAdjustment), shade(HueColour), rotate(Int), history(AdjustmentStep)
     var receipt: String {
         switch self {
+        case .group(let name, let change): change.receipt + "@" + name
         case .level(let value): value.receiptTarget
         case .shade(let shade): shade.rawValue
         case .rotate(let delta): VolumeAdjustment.relative(delta).receiptTarget
@@ -576,6 +587,12 @@ enum HueChange: Equatable {
     }
     static func fromReceipt(_ value: String, slot: PhraseSlot) -> Self? {
         guard slot.isHueControl else { return nil }
+        if let separator = value.firstIndex(of: "@") {
+            let group = String(value[value.index(after: separator)...])
+            guard HueGroup.key(group) == group,
+                  let adjustment = fromReceipt(String(value[..<separator]), slot: slot) else { return nil }
+            return .group(group, adjustment)
+        }
         if let direction = AdjustmentStep(rawValue: value) { return .history(direction) }
         if slot == .lightColourPhrase, let name = HueColour(rawValue: value) { return .shade(name) }
         guard let amount = VolumeAdjustment.receipt(value), amount.amount != 0 else { return nil }
@@ -590,9 +607,13 @@ extension SpokenValuePhrase where Value == HueChange {
         precondition(slot.isHueControl)
         self.init(parse: { text, words, start, prefix in
             guard words.indices.contains(start) else { return nil }
+            let group = HueGroup.name(in: words[prefix..<start])
+            func scoped(_ change: HueChange) -> HueChange {
+                group.map { .group($0, change) } ?? change
+            }
             if let step = AdjustmentStep(rawValue: words[start]),
                VolumeCommandGrammar.unsignedWord(text, words, at: start, prefixStart: prefix) {
-                return (.history(step), start + 1, start, nil)
+                return (scoped(.history(step)), start + 1, start, nil)
             }
             if slot == .lightColourPhrase {
                 let first = start + (words[start] == "to" ? 1 : 0)
@@ -600,13 +621,13 @@ extension SpokenValuePhrase where Value == HueChange {
                     let end = first + (["warm", "cool"].contains(words[first]) ? 2 : 1)
                     if end <= words.count, let shade = HueColour(rawValue: words[first..<end].joined(separator: " ")),
                        (start..<end).allSatisfy({ VolumeCommandGrammar.unsignedWord(text, words, at: $0, prefixStart: prefix) }) {
-                        return (.shade(shade), end, first, nil)
+                        return (scoped(.shade(shade)), end, first, nil)
                     }
                 }
             }
             guard let number = VolumeCommandGrammar.parseArgument(text, words, start, prefixStart: prefix),
                   let change = HueChange.fromReceipt(number.value.receiptTarget, slot: slot) else { return nil }
-            return (change, number.end, number.start, number.signUTF16)
+            return (scoped(change), number.end, number.start, number.signUTF16)
         })
     }
 }

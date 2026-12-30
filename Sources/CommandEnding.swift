@@ -221,6 +221,11 @@ struct CommandEnding {
         guard clock.spans.map(\.word) == words, completed.contains(candidate),
               rejected[candidate.key]?.contains(candidate.range) != true else { return nil }
         if completed.contains(where: { connected(candidate, to: $0, clock: clock) }) { return .nextCommand }
+        // “Set kitchen lights brightness plus ten, set study lights brightness
+        // minus thirty five”: the preceding command establishes a start, not
+        // the end of “thirty”. Wait for normal end timing on the final Hue
+        // value. A command that follows it still closes it immediately above.
+        if PhraseSlot(rawValue: candidate.key)?.isHueControl == true { return nil }
         // Adjacency already validates the tail's entire attached argument or count.
         // Later ordinary words do not undo the complete chain in the same ASR frame.
         if completed.contains(where: { prior in

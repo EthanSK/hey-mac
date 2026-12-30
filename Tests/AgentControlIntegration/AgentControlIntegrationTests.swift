@@ -742,6 +742,12 @@ final class AgentControlIntegrationTests: XCTestCase {
         }
         let discovery = try await perform("capabilities")
         let catalog = try XCTUnwrap((discovery.result as? [String: Any])?["operations"] as? [String: [String: Any]])
+        for name in ["hue.targets", "hue.adjust"] {
+            let schema = try XCTUnwrap(catalog[name]?["arguments"] as? [String: Any])
+            let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+            XCTAssertEqual(properties["group"]?["type"] as? String, "string")
+            XCTAssertEqual((schema["required"] as? [String])?.contains("group"), false)
+        }
         XCTAssertEqual(Set(catalog.keys), Set(controller.operations.keys))
         XCTAssertEqual(HChatShortcutAction.allCases.filter { catalog["shortcut." + $0.rawValue] != nil }.count, HChatShortcutAction.allCases.count)
         for (name, description) in catalog {

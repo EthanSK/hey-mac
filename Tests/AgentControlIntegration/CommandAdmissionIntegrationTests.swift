@@ -611,7 +611,14 @@ import XCTest
         model.commandFixtureRunningModel(.nemotron560)
         let brightness = PhraseSlot.lightBrightnessPhrase.rawValue
         let colour = PhraseSlot.lightColourPhrase.rawValue
-        func check(_ speech: String, _ expected: [String]) async throws {
+        func check(_ speech: String, _ expected: [String], nextTriggerEndsAt: Int? = nil) async throws {
+            let targets = try expected.map { value -> String in
+                guard value.contains("@") else { return value }
+                let parts = value.split(separator: "=", maxSplits: 1)
+                let slot = try XCTUnwrap(PhraseSlot(rawValue: String(parts[0])))
+                let intent = try XCTUnwrap(HueChange.fromReceipt(String(parts[1]), slot: slot))
+                return slot.rawValue + "=" + intent.journalTarget
+            }
             runs.removeAll()
             let words: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
                 (word, 1 + Double(i) * 0.15, 1.12 + Double(i) * 0.15)
@@ -626,7 +633,13 @@ import XCTest
                 XCTAssertTrue(model.commandFixtureFrame(partial.map(\.word).joined(separator: " "), reset: i == firstFrame,
                     timings: partial, capturedAt: now, inputAudioTime: last, liveDeadline: now + 3,
                     nativeCustomGrouping: true, audioTime: last))
-                if model.commandTimingEnabled { XCTAssertTrue(runs.isEmpty, speech) }
+                if model.commandTimingEnabled {
+                    // A second command can close the first before the final
+                    // frame. Only that first room and value may run early.
+                    if let nextTriggerEndsAt, i >= nextTriggerEndsAt {
+                        XCTAssertTrue(runs.isEmpty || runs == Array(targets.prefix(1)), "frame \(i) / \(words.count) got \(runs) expected \(targets) — \(speech)")
+                    } else { XCTAssertTrue(runs.isEmpty, speech) }
+                }
             }
             let end = try XCTUnwrap(words.last).end + 0.4
             for _ in 0..<2 {
@@ -637,8 +650,27 @@ import XCTest
             if expected.count > 1 {
                 for _ in 0..<40 where runs.count < expected.count { try await Task.sleep(nanoseconds: 25_000_000) }
             }
-            XCTAssertEqual(runs, expected, speech)
+            XCTAssertEqual(runs, targets, speech)
         }
+        // The entire trigger belongs to the command. Never also run the
+        // “lights brightness” suffix against the whole home.
+        try await check("set kitchen lights brightness plus ten", [brightness + "=relative:10@kitchen"])
+        try await check("set kitchen lights brightness plus thirty five", [brightness + "=relative:35@kitchen"])
+        try await check("set kitchen lights brightness minus forty", [brightness + "=relative:-40@kitchen"])
+        try await check("set kitchen lights brightness minus feel forty", [])
+        try await check("set kitchen lights brightness minus", [])
+        try await check("set kitchen please lights brightness plus ten", [])
+        try await check("set kitchen lights brightness plus ten set study lights brightness minus five",
+                        [brightness + "=relative:10@kitchen", brightness + "=relative:-5@study"], nextTriggerEndsAt: 10)
+        try await check("set kitchen lights brightness plus ten set study lights brightness minus thirty five",
+                        [brightness + "=relative:10@kitchen", brightness + "=relative:-35@study"], nextTriggerEndsAt: 10)
+        try await check("set the living room light brightness to forty percent", [brightness + "=40@living room"])
+        try await check("kitchen lights brightness undo", [brightness + "=undo@kitchen"])
+        try await check("set kitchen light brightness redo", [brightness + "=redo@kitchen"])
+        try await check("set study lights color blue", [colour + "=blue@study"])
+        try await check("set reading corner lights colour minus ten", [colour + "=relative:-10@reading corner"])
+        try await check("set kitchen lightsbrightness plus ten", [brightness + "=relative:10@kitchen"])
+        try await check("set loft lights brightness plus five two times", [brightness + "=relative:5@loft", brightness + "=relative:5@loft"])
         try await check("light brightness plus ten", [brightness + "=relative:10"])
         try await check("set light brightness minus fifteen", [brightness + "=relative:-15"])
         try await check("lights brightness down by five", [brightness + "=relative:-5"])
@@ -669,14 +701,104 @@ import XCTest
         try await check("light colour red carpet", [colour + "=red"])
         model.commandTimingEnabled = true
         model.similarPhrases = false
+        try await check("set study lights color blue", [])
+        try await check("set kitchen lights brightness plus ten", [])
+        try await check("set kitchen light brightness plus ten", [brightness + "=relative:10@kitchen"])
         try await check("set light color orange", [])
         try await check("set light colour orange", [colour + "=orange"])
         model.similarPhrases = true
         let builtIn = try XCTUnwrap(HomeIntegration.hue.section.builtIns.first { $0.id == brightness })
         model.setBuiltIn(builtIn, enabled: false)
+        try await check("set kitchen lights brightness plus ten", [])
         try await check("light brightness plus ten", [])
         model.setBuiltIn(builtIn, enabled: true)
         try await check("light brightness plus ten", [brightness + "=relative:10"])
+    }
+
+    func testHueGroupsKeepTheTargetInTheTranscriptAndRespectSpellings() throws {
+        let slot = PhraseSlot.lightBrightnessPhrase
+        func pattern(_ text: String) -> PhrasePattern { .init(text: text, similar: false, slot: slot) }
+        let prefixes = [pattern("Set lights brightness"), pattern("Lights brightness")]
+        let speech = "set living room lights brightness plus thirty five"
+        let words = PhraseMatcher.words(speech)
+        let spans = HuePhrase(hue: slot).presentedArguments(in: speech, prefixes: prefixes)
+        XCTAssertEqual(spans.map(\.trigger), [0..<5])
+        XCTAssertEqual(spans.map(\.argument), [5..<8])
+        XCTAssertTrue(prefixes[1].matches(in: words, timings: nil, startingAt: 3).isEmpty)
+        for split in [1, 2, 3] {
+            let times = words.enumerated().map { index, word in
+                let start = Double(index) * 0.15 + (index >= split ? 3 : 0)
+                return (word, start, start + 0.1)
+            }
+            XCTAssertTrue(prefixes.allSatisfy { $0.matches(in: words, timings: times).isEmpty })
+        }
+        XCTAssertTrue(pattern("Set lamp level").matches(in: words, timings: nil).isEmpty)
+        XCTAssertTrue(pattern("Set light brightness").matches(in: words, timings: nil).isEmpty)
+        XCTAssertEqual(pattern("Set lamp level").matches(in: ["set","lamp","level"], timings: nil).count, 1)
+        XCTAssertNil(HueChange.fromReceipt("relative:20@", slot: slot))
+        XCTAssertNil(HueChange.fromReceipt("relative:20@a@b", slot: slot))
+        XCTAssertNil(HueChange.fromReceipt("relative:20@!!!", slot: slot))
+        XCTAssertEqual(HueGroup.key("  Reading-Corner  "), "reading corner")
+        let kitchen = try XCTUnwrap(HueChange.fromReceipt("relative:10@kitchen", slot: slot))
+        let study = try XCTUnwrap(HueChange.fromReceipt("relative:10@study", slot: slot))
+        XCTAssertNotEqual(kitchen.journalTarget, study.journalTarget)
+        XCTAssertFalse(kitchen.journalTarget.contains("kitchen"))
+        XCTAssertEqual(HueGroup.key("The Den"), "den")
+        let long = ["set"] + Array(repeating: "room", count: 16) + ["lights","brightness","plus","ten"]
+        XCTAssertTrue(prefixes.allSatisfy { $0.matches(in: long, timings: nil).isEmpty })
+    }
+
+    func testHueGroupHistoryBindsBridgeIdentityAndKeepsWholeHomeSeparate() async throws {
+        let kitchen = UUID(), study = UUID(), lamp = UUID()
+        var ids = ["kitchen": kitchen, "study": study]
+        var levels = ["kitchen": 90.0, "study": 40.0, "": 12.0]
+        var writes = 0
+        let lights = HueLights { request, _ in
+            let key = request.group ?? ""
+            let id = ids[key]
+            if request.control == "inspectGroup" {
+                XCTAssertEqual(key, "kitchen")
+                return .init(status: "ok", count: 1, before: nil, after: nil, groupID: id, groupName: "Kitchen")
+            }
+            XCTAssertEqual(request.control, key.isEmpty ? "brightness" : "groupBrightness")
+            guard let level = levels[key] else { return .init(status: "group", count: 0, before: nil, after: nil) }
+            func sample(_ value: Double) -> HueLights.Sample { .init(id: lamp, level: value, xy: nil, mirek: nil) }
+            if let expected = request.expected {
+                guard request.groupID == id, expected == [sample(level)] else {
+                    return .init(status: "changed", count: 0, before: nil, after: nil)
+                }
+            }
+            let next = request.target?.first?.level ?? min(100, level + Double(request.delta ?? 0))
+            levels[key] = next
+            writes += 1
+            return .init(status: "ok", count: 1, before: [sample(level)], after: [sample(next)],
+                         groupID: id, groupName: request.group?.capitalized)
+        }
+        let expires = Date().timeIntervalSince1970 + 30
+        let inspect = await lights.inspect(expires: expires, group: "KITCHEN")
+        XCTAssertTrue(inspect.confirmed)
+        XCTAssertEqual(inspect.count, 1)
+        func apply(_ target: String, success: Bool = true) async throws {
+            let change = try XCTUnwrap(HueChange.fromReceipt(target, slot: .lightBrightnessPhrase))
+            let reply = await lights.apply(change, slot: .lightBrightnessPhrase, expires: expires)
+            XCTAssertEqual(reply.confirmed, success, target)
+        }
+        try await apply("relative:20@missing", success: false)
+        try await apply("relative:20@kitchen")
+        try await apply("relative:5@study")
+        try await apply("relative:15")
+        XCTAssertEqual(levels, ["kitchen": 100, "study": 45, "": 27])
+        try await apply("undo@kitchen")
+        try await apply("undo")
+        XCTAssertEqual(levels, ["kitchen": 90, "study": 45, "": 12])
+        ids["kitchen"] = UUID()
+        try await apply("redo@kitchen", success: false)
+        ids["kitchen"] = kitchen
+        try await apply("redo@kitchen")
+        levels["study"] = 42
+        try await apply("undo@study", success: false)
+        XCTAssertEqual(levels, ["kitchen": 100, "study": 42, "": 12])
+        XCTAssertEqual(writes, 6)
     }
 
     func testHueChangesOnlyRecordVerifiedValues() async throws {

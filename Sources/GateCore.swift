@@ -1687,6 +1687,92 @@ struct CommandArgumentSpan: Equatable {
     var owner = ""
 }
 
+// “Set Kitchen lights brightness plus ten” names a Hue room or zone.
+// Keep its name in the trigger, including unknown names. Only the bridge
+// resolves membership. No discovery or network work on the listener.
+enum HueGroup {
+    static let limit = 12
+    static func key(_ name: String) -> String? {
+        guard name.utf8.count <= 128 else { return nil }
+        var words = PhraseMatcher.words(name)
+        if words.first == "the", words.count > 1 { words.removeFirst() }
+        guard (1...limit).contains(words.count) else { return nil }
+        return words.joined(separator: " ")
+    }
+
+    // Use the same compact comparison as PhraseMatcher, so a decoder that
+    // joins “lightsbrightness” or splits “bright ness” cannot drop the group.
+    private static let endings: Set<String> = Set(["light", "lights"].flatMap { noun in
+        ["brightness", "colour", "color"].map { noun + $0 }
+    })
+    private static func suffix(in words: ArraySlice<String>) -> (start: Int, compact: String)? {
+        var compact = ""
+        for i in words.suffix(4).indices.reversed() {
+            compact = words[i] + compact
+            if endings.contains(compact) { return (i, compact) }
+        }
+        return nil
+    }
+
+    static func name(in trigger: ArraySlice<String>) -> String? {
+        guard let tail = suffix(in: trigger) else { return nil }
+        var lead = trigger[..<tail.start]
+        if lead.first == "set" { lead = lead.dropFirst() }
+        if lead.first == "the" { lead = lead.dropFirst() }
+        return lead.isEmpty ? nil : lead.joined(separator: " ")
+    }
+
+    fileprivate static func matches(_ plain: [(start: Int, end: Int)], prepared: PhraseMatcher.Prepared,
+                                    in words: [String], timings: [(word: String, start: Double, end: Double)]?,
+                                    startingAt: Int) -> [(start: Int, end: Int)] {
+        guard words.count >= 2, startingAt < words.count,
+              words.contains(where: { $0.hasPrefix("l") }) else { return plain }
+        func enabled(_ form: String) -> Bool { prepared.compact == form || prepared.alternatives.contains(form) }
+        var result = plain
+        for last in max(1, startingAt)..<words.count {
+            // The last letter check keeps ordinary non-light speech inexpensive.
+            guard words[last].hasSuffix("s") || words[last].hasSuffix("r"),
+                  let tail = suffix(in: words[...last]), tail.start > 0 else { continue }
+            let noun = tail.start
+            let end = last + 1
+            let lead = words[max(0, noun - limit - 3)..<noun]
+            let opening = lead.lastIndex { ["set", "brightness", "colour", "color"].contains($0) }
+            let explicit = opening.flatMap { words[$0] == "set" ? $0 : nil }
+            var start = noun
+            var interrupted = false
+            while start > lead.startIndex {
+                let previous = words[start - 1]
+                if ["then", "please", "okay", "ok"].contains(previous) ||
+                    (timings?.count == words.count && timings.map {
+                        !CommandPhraseTiming.acceptsContinuationGap($0[start].start - $0[start - 1].end)
+                    } == true) {
+                    // “Set Kitchen … lights brightness” must not turn into
+                    // a whole-home command at a pause or an extra word.
+                    interrupted = explicit != nil
+                    break
+                }
+                start -= 1
+                if previous == "set" { break }
+            }
+            if interrupted {
+                result.removeAll { $0.start == noun && $0.end == end }
+                continue
+            }
+            guard start < noun, let name = name(in: words[start..<end]) else { continue }
+            // Suppress the unscoped match even on a partial scan, invalid
+            // name, deleted spelling, or an overlong or mistimed trigger.
+            result.removeAll { $0.start == noun && $0.end == end }
+            let hasSet = words[start] == "set"
+            let form = (hasSet ? "set" : "") + tail.compact
+            let withArticle = hasSet && words[start + 1] == "the" && enabled("setthe" + tail.compact)
+            guard start >= startingAt, key(name) != nil, enabled(form) || withArticle,
+                  PhraseMatcher.closeInTime(start: start, end: end, tokens: words, timings: timings) else { continue }
+            result.append((start, end))
+        }
+        return result
+    }
+}
+
 // Slot identity keeps an edited phrase exact even when its text happens to be another slot's default.
 struct PhrasePattern: Equatable {
     static func withRecordingDestinations(_ bases: [Self], customOwns: (String) -> Bool = { _ in false }) -> [Self] {
@@ -1848,8 +1934,12 @@ struct PhrasePattern: Equatable {
                 return end
             }
         }
-        return PhraseMatcher.matches(in: tokens, prepared: prepared, timings: timings,
-                                     blockSplitUn: blockSplitUn, startingAt: startingAt).filter { match in
+        var hits = PhraseMatcher.matches(in: tokens, prepared: prepared, timings: timings,
+                                         blockSplitUn: blockSplitUn, startingAt: startingAt)
+        if slot?.isHueControl == true {
+            hits = HueGroup.matches(hits, prepared: prepared, in: tokens, timings: timings, startingAt: startingAt)
+        }
+        return hits.filter { match in
             if let finalizedOccurrence, match.start..<match.end != finalizedOccurrence { return false }
             switch slot {
             case .unsilencePhrase:
@@ -1877,7 +1967,7 @@ struct PhrasePattern: Equatable {
     // few patterns deliberately keep full scans. Detection still starts at zero. — GPT-6.1 Sol
     var highlightContextWords: Int? {
         guard customArgumentKeys.isEmpty, slot != .rewindVideoPhrase else { return nil }
-        return prepared.maxSpan + (isSpeakerRestore ? 2 : 1)
+        return prepared.maxSpan + (slot?.isHueControl == true ? HueGroup.limit + 3 : (isSpeakerRestore ? 2 : 1))
     }
     // Ethan's “rewind video <any number of seconds>” is an argument, not a list of
     // new phrases. Keep legacy fixed-distance owners and their cues. — GPT-6.1 Sol
@@ -1936,6 +2026,9 @@ struct PhrasePattern: Equatable {
         if slot == .rewindVideoPhrase,
            let trigger = PhraseMatcher.matches(in: Array(tokens.prefix(end)), prepared: prepared).first(where: { $0.start == start && $0.end <= end }) {
             return kind(for: tokens[start..<trigger.end].joined())
+        }
+        if slot?.isHueControl == true, HueGroup.name(in: tokens[start..<end]) != nil {
+            return .exact
         }
         return kind(for: tokens[start..<end].joined())
     }

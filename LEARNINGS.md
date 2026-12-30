@@ -14,6 +14,10 @@ Self-improved — 2026-12-28. The [reply integration tests](Tests/AgentControlIn
 - Stopping the speech makes its exit incomplete. Test late, repeated and missing audio facts after acceptance, because each of them used to cancel the attempt.
 - The microphone hears the notification too. Test text that contains Reply, a sound-alike and End reply, including words that arrive after acceptance. — Claude Opus 5.6
 
+## 29 December 2026 — Keep named Hue commands inside their group
+
+Self-improved — 2026-12-29. A shorter “lights brightness” trigger once dropped the room and reached the whole home. Test the same utterance through admission, highlighting and [the fake bridge](Tests/HueLights.mjs), including split and joined words, pauses and a changed group under the writer lock. A named request must use a distinct control an older controller refuses. A group field alone was silently ignored. Where the external controller is installed, check its offline engine against [the bundled source](Resources/MicLight/lights.mjs) and use read-only `hue.targets` with the room name to verify the installed path.
+
 ## 29 December 2026 — Keep the waveform and identify the drag target
 
 - The native Home toolbar fixed window dragging but gave the waveform only 46 points. The original can use 162. Keep the title and its empty space in one exposed Accessibility heading that receives the first click and calls AppKit’s window drag. Using the shorter bundle version label also leaves space at the minimum width.

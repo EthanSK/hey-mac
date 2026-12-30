@@ -1792,8 +1792,8 @@ private extension SpokenCommandJournal.Phase {
         guard !command.invalid, !command.revised else { return }
         let run: (UUID) -> Void = { [weak self] id in self?.requestHue(command.value, slot: slot, receipt: id) }
         let repeats: Bool?
-        if case .history = command.value { repeats = false } else { repeats = nil }
-        if let id = reserveSpeech(slot.rawValue, target: command.value.receipt, range: command.range,
+        if case .history = command.value.adjustment { repeats = false } else { repeats = nil }
+        if let id = reserveSpeech(slot.rawValue, target: command.value.journalTarget, range: command.range,
             measuredFinalizationWait: command.finalizationWait, serialGroup: "hue.lights", repeatCounts: repeats,
             onAccepted: { hueRoots[command.id] = $0 }, repeatAction: run) { run(id) }
     }

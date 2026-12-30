@@ -34,7 +34,7 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
         case .codex: "Calls require the Codex app with Voice available."
         case .modelBar: "Changing a Voice chat’s settings requires Codex and Codex Model Bar with Accessibility access."
         case .spotify: "Volume control requires the Spotify app and permission to control it. For playback, see Music."
-        case .hue: "Adjust lights that are already on. Requires Node.js and a Hue Bridge connected in Lights Action settings in Hey Mac."
+        case .hue: "Adjust lights that are on in one room, a zone or your whole home. Requires Node.js and a Hue Bridge connected in Lights Action settings in Hey Mac."
         case .audio: "Choose a connected Mac output. A relay route also needs its own helper app."
         }
     }

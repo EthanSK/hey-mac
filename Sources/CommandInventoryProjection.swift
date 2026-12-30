@@ -291,8 +291,8 @@ private extension PhraseSlot {
             let directions = VolumeCommandGrammar.raiseWords.union(VolumeCommandGrammar.lowerWords).sorted().joined(separator: "/")
             return "\(level.lowerBound)…\(level.upperBound)% or \(directions) (+/-/−) \(delta.lowerBound)…+\(delta.upperBound) percentage points, or undo/redo" + (self == .youtubeVolumePhrase ? " with compatible bridge" : "")
         case .setSpeedPhrase: return CodexSpeed.allCases.map(\.rawValue).joined(separator: "/") + " (also ultra fast), or undo/redo"
-        case .lightBrightnessPhrase: return "1…100% or plus/minus 1…100 percentage points, or undo/redo"
-        case .lightColourPhrase: return HueColour.allCases.map(\.rawValue).joined(separator: "/") + " or plus/minus 1…100% of a turn, or undo/redo"
+        case .lightBrightnessPhrase: return "1…100% or plus/minus 1…100 percentage points, or undo/redo. Optional Hue room or zone before light or lights."
+        case .lightColourPhrase: return HueColour.allCases.map(\.rawValue).joined(separator: "/") + " or plus/minus 1…100% of a turn, or undo/redo. Optional Hue room or zone before light or lights."
         case .setZoomPhrase: return "25…500% or undo/redo (Chrome tab)"
         case .startTimerPhrase: return "[for] number (minutes), or hours/minutes/seconds such as “one hour thirty minutes” or “half an hour”, up to 23:59:59"
         case .stopTimerPhrase: return "no argument; a ringing timer first, otherwise the only running one"
