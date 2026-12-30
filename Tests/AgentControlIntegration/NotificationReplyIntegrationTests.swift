@@ -3041,6 +3041,95 @@ import SwiftUI
         XCTAssertEqual(f.calls.count, 0)
         await f.coordinator.shutdown()
     }
+    func testInterruptedPlaybackControlUsesCurrentInstanceAndObservedExit() async throws {
+        let model = GateModel(enableSpotifyControl: false)
+        let f = try fixture(coordinator: model.notificationReplies), event = UUID()
+        let control = HAgentControl(model, zoom: InterfaceZoom(), updater: AppUpdater())
+        let name = "notificationReply.audioInterrupted"
+        let operation = try XCTUnwrap(control.operations[name])
+        XCTAssertEqual(operation.fields.keys.sorted(), ["cause", "endedUptime", "endedWall", "eventID", "instance"])
+        XCTAssertTrue(operation.optionalFields.isEmpty)
+        _ = try await early(f, event: event, playing: true)
+        f.clock.time = 117.1
+        var fields: [String: Any] = ["eventID": event.uuidString, "instance": f.coordinator.instance.uuidString,
+                                    "endedUptime": 117.0, "endedWall": f.clock.wallBase + 117, "cause": "recording"]
+        func request() throws -> HControlRequest {
+            try HControlRequest(JSONSerialization.data(withJSONObject: ["version": 1, "id": UUID().uuidString,
+                "expiresAt": Date().timeIntervalSince1970 + 10, "operation": name, "arguments": fields]))
+        }
+        do { _ = try await control.handle(request()); XCTFail("An ordinary recording is not a restart") }
+        catch HControlFailure.invalid { }
+        fields["cause"] = "receiver-restarted"
+        let answer = try await control.handle(request())
+        let result = try XCTUnwrap(answer.result as? [String: Any])
+        XCTAssertEqual(result["opportunityKind"] as? String, "interrupted")
+        XCTAssertEqual(result["phase"] as? String, "waiting")
+        XCTAssertEqual(result["opportunityUptime"] as? Double, 117)
+        XCTAssertEqual(f.calls.count, 0)
+        await f.coordinator.shutdown()
+    }
+
+    func testInterruptedPlaybackLeavesOneFullWindowAtPlayerExit() async throws {
+        for cause in NotificationReplyCore.PlaybackStop.allCases {
+            let f = try fixture(), m = f.coordinator, event = UUID()
+            _ = try await early(f, event: event, playing: true)
+            let stop = 116.93
+            func interrupted(_ time: Double) throws -> [String: Any] {
+                try m.audioEnded(event: event, instance: m.instance, uptime: time,
+                                 wall: f.clock.wallBase + time, completed: false, interruption: cause)
+            }
+            // Eight seconds of launch latency then nearly nine seconds of speech.
+            // Nothing counts towards Reply until the actual player has stopped.
+            f.clock.time = 112
+            m.checkBounds()
+            XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "announcing")
+            f.clock.time = stop + 0.15
+            let window = try interrupted(stop)
+            XCTAssertEqual(window["opportunityKind"] as? String, "interrupted")
+            XCTAssertEqual(window["opportunityUptime"] as? Double, stop)
+            XCTAssertEqual(window["phase"] as? String, "waiting")
+            f.clock.time = stop + 6.7
+            XCTAssertEqual(try interrupted(stop)["opportunityUptime"] as? Double, stop)
+            XCTAssertThrowsError(try interrupted(stop + 6))
+            XCTAssertThrowsError(try m.audioEnded(event: event, instance: m.instance, uptime: stop,
+                wall: f.clock.wallBase + stop, completed: true))
+            hear(f, "Reply yes end reply", at: stop + 6.8)
+            XCTAssertEqual(try m.status(event: event, instance: m.instance)["phase"] as? String, "releasing")
+            XCTAssertEqual(f.calls.count, 0)
+            _ = try await m.mediaReleased(event: event, instance: m.instance, released: true)
+            await m.waitForPendingDelivery()
+            XCTAssertEqual(f.calls.count, 1)
+            await m.shutdown()
+        }
+    }
+
+    func testInterruptedPlaybackCannotRecoverFailedStaleOrDismissedPrompts() async throws {
+        for scenario in ["no-start", "bad-instance", "stale", "dismissed", "failed", "early", "late"] {
+            let f = try fixture(), m = f.coordinator, event = UUID()
+            _ = try await early(f, event: event, playing: scenario != "no-start")
+            if scenario == "early" { hear(f, "Reply please", at: 100.5) }
+            if scenario == "dismissed" { _ = try m.cancel(event: event, instance: m.instance, reason: "user-dismissed") }
+            f.clock.time = scenario == "stale" ? 108 : 102
+            func stop() throws -> [String: Any] {
+                try m.audioEnded(event: event, instance: scenario == "bad-instance" ? UUID() : m.instance,
+                    uptime: 102, wall: f.clock.wallBase + 102, completed: false,
+                    interruption: scenario == "failed" ? nil : .receiverRestart)
+            }
+            switch scenario {
+            case "no-start", "bad-instance", "dismissed": XCTAssertThrowsError(try stop())
+            case "early": XCTAssertEqual(try stop()["phase"] as? String, "composing")
+            case "late":
+                _ = try stop()
+                hear(f, "Reply yes end reply", at: 109.2)
+                let state = try m.status(event: event, instance: m.instance)
+                XCTAssertFalse(["composing", "releasing"].contains(state["phase"] as? String ?? ""))
+            default: XCTAssertEqual(try stop()["phase"] as? String, "cancelled")
+            }
+            XCTAssertEqual(f.calls.count, 0)
+            await m.shutdown()
+        }
+    }
+
     func testLiveOwnerAllowsDelayedSetupAndAnchorsToActualAudioExit() async throws {
         let f = try fixture(), event = UUID(), model = f.coordinator
         _ = try await prepare(f, event: event)

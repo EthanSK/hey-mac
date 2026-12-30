@@ -43,6 +43,17 @@ extension HAgentControl {
             let ids = try request.notificationReplyIDs()
             return try replies.audioEnded(event: ids.event, instance: ids.instance, uptime: request.number("endedUptime"), wall: request.number("endedWall"), completed: request.flag("completed"))
         }
+        // Keep audioEnded strict for earlier clients. Only the speaker that witnessed
+        // its own interruption can supply this optional, instance-bound callback.
+        let stops = NotificationReplyCore.PlaybackStop.allCases.map { $0.rawValue }
+        add("audioInterrupted", fields: event.merging(["endedUptime": .number(0...1e12),
+            "endedWall": .number(0...1e12), "cause": .oneOf(stops)]) { $1 }) { request in
+            let ids = try request.notificationReplyIDs()
+            guard let cause = NotificationReplyCore.PlaybackStop(rawValue: request.string("cause"))
+            else { throw NotificationReplyCoordinator.Failure.invalidEvent }
+            return try replies.audioEnded(event: ids.event, instance: ids.instance, uptime: request.number("endedUptime"),
+                wall: request.number("endedWall"), completed: false, interruption: cause)
+        }
         add("fallbackReady", fields: event.merging(["deliveredUptime": .number(0...1e12), "deliveredWall": .number(0...1e12), "skipReason": .text]) { $1 }) { request in
             let ids = try request.notificationReplyIDs()
             return try await replies.fallbackReady(event: ids.event, instance: ids.instance,

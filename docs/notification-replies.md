@@ -160,6 +160,12 @@ Operations, all scoped to one notification UUID:
   exit cancels without sending. A post-speech Reply must start in the following seven seconds.
   Recognition can arrive later.
   Hey Mac uses the captured audio/word timeline and bounded recognition confirmation.
+- `notificationReply.audioInterrupted` (optional): `eventID`, `instance`, `endedUptime`, `endedWall` and
+  `cause` (`receiver-restarted` or `playback-limit`). A manual reply client that stopped its
+  own admitted player for one of these reasons and verified its exit sends this instead of
+  `audioEnded`. The same prompt stays open for seven seconds from that exit. This does not
+  mark the speech complete, permit replay, restart the window, or override a cancellation.
+  A saved file duration is diagnostic only. Output can start late.
 - `notificationReply.fallbackReady`: `eventID`, `instance`, `deliveredUptime`, `deliveredWall`,
   `skipReason`. This optional capability opens a visual-only opportunity for intended speech that
   definitively never started. The supported classifications are `agent-flow-speech-denied`: the

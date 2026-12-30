@@ -333,7 +333,15 @@ struct NotificationReplyCore {
             ownerSeenAt = time
         } else if phase == .preparing { ownerSeenAt = time }
     }
-    mutating func audioEnded(at time: Double, completed: Bool, now: Double) {
+    // Ethan wants the full Reply window after the player actually stops. Keep a
+    // confirmed interruption distinct from both natural completion and failure.
+    enum PlaybackStop: String, CaseIterable {
+        case receiverRestart = "receiver-restarted"
+        case timeLimit = "playback-limit"
+    }
+    private(set) var playbackStop: PlaybackStop?
+
+    mutating func audioEnded(at time: Double, completed: Bool, now: Double, interruption: PlaybackStop? = nil) {
         // Stopping the speaker for an accepted Reply is the expected incomplete ending. — Claude Opus 5.6
         if replyStartedEarly, phase == .composing {
             if audioEndedAt == nil, time.isFinite { audioEndedAt = min(time, now); evaluate(now: now) }
@@ -343,12 +351,15 @@ struct NotificationReplyCore {
         // Keep an already-heard pending control for its native final. After audio exit
         // it can dismiss the panel, but cannot claim it stopped the completed child. — GPT-6.1 Sol
         finalizeThrough = nil
-        guard completed, time.isFinite, time >= preparedAt, time <= now + 0.05 else {
+        let verifiedStop = interruption != nil && !completed && manualFinish && phase == .announcing
+            && announcementStartedAt.map { time >= $0 } == true
+        guard (completed && interruption == nil) || verifiedStop, time.isFinite, time >= preparedAt, time <= now + 0.05 else {
             cancel("announcement-not-completed"); return
         }
         if let started = announcementStartedAt, time - started > Self.maxAnnouncementSeconds {
             cancel("announcement-limit"); return
         }
+        playbackStop = interruption
         audioEndedAt = time; opportunityAt = time; phase = .waiting
         evaluate(now: now)
     }

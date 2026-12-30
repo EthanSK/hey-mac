@@ -312,11 +312,20 @@ import Foundation
         session.started = uptime; session.core.audioStarted(at: uptime)
         publish(session); return snapshot(session)
     }
-    func audioEnded(event: UUID, instance: UUID, uptime: Double, wall: Double, completed: Bool) throws -> [String: Any] {
+    func audioEnded(event: UUID, instance: UUID, uptime: Double, wall: Double, completed: Bool,
+                    interruption: NotificationReplyCore.PlaybackStop? = nil) throws -> [String: Any] {
         let session = try selected(event, instance)
         guard session.fallback == nil else { throw Failure.invalidEvent }
         if let ended = session.core.audioEndedAt {
-            guard ended == uptime || session.core.replyStartedEarly else { throw Failure.invalidEvent }; return snapshot(session)
+            guard session.core.replyStartedEarly || (ended == uptime && session.core.playbackStop == interruption)
+            else { throw Failure.invalidEvent }
+            return snapshot(session)
+        }
+        if interruption != nil, !session.core.replyStartedEarly {
+            guard !completed, active == event, session.core.manualFinish, session.core.phase == .announcing,
+                  session.started != nil, !session.hiddenStopOnly, !session.presentationDismissed,
+                  session.origin != nil, session.lease.valid, session.core.replyEnabled, dispatchReadiness(session) == .ready
+            else { throw Failure.invalidEvent }
         }
         guard validClock(uptime, wall, maxAge: 5), let started = session.started, uptime >= started else {
             // The exit itself is certain by now, so this receipt time is a safe later bound. — Claude Opus 5.6
@@ -326,7 +335,7 @@ import Foundation
             }
             session.core.cancel("audio-end-stale"); publish(session); return snapshot(session)
         }
-        session.core.audioEnded(at: uptime, completed: completed, now: now)
+        session.core.audioEnded(at: uptime, completed: completed, now: now, interruption: interruption)
         if session.hiddenStopOnly, session.core.phase == .waiting { session.core.cancel(Readiness.undocked.rawValue) }
         publish(session); return snapshot(session)
     }
@@ -872,7 +881,8 @@ import Foundation
                 "earlyReply": session.core.earlyReply, "replyStartedEarly": session.core.replyStartedEarly,
                 "ownerLeaseSeconds": NotificationReplyCore.ownerLeaseSeconds,
                 "ownerLeaseExpiresUptime": session.core.ownerLeaseExpiresUptime as Any? ?? NSNull(),
-                "opportunityKind": session.fallback != nil ? "visual" : session.core.replyStartedEarly ? "early" : session.core.audioEndedAt != nil ? "audio" : "none",
+                "opportunityKind": session.fallback != nil ? "visual" : session.core.replyStartedEarly ? "early" :
+                    session.core.playbackStop != nil ? "interrupted" : session.core.audioEndedAt != nil ? "audio" : "none",
                 "opportunityUptime": session.core.opportunityAt as Any? ?? NSNull(),
                 "visualDeliveredUptime": session.fallback?.uptime as Any? ?? NSNull(),
                 "visualDeliveredWall": session.fallback?.wall as Any? ?? NSNull(),
