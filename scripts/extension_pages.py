@@ -35,6 +35,16 @@ FEATURES = {
         "Player controls vary by site. Under More Settings, choose Pause video while speaking or Pause video while Codex speaks. Set how long to wait before resuming. View audio graph shows what the mic hears before and after filtering Mac sound. Other nearby voices can also count. YouTube volume changes the player’s own level. Chrome may share a zoom setting across pages on the same site.",
         ("Install Agent Flow Bridge","https://github.com/EthanSK/AgentFlow/tree/main/companions/youtube-bridge#install"),
         [("Pause video","01:42","The Chrome player pauses here."),("Rewind video twenty","01:22","The playhead moves back 20 seconds."),("Set zoom 150","150%","The current site is enlarged.")]),
+    "magic-wand": (
+        "Magic Wand", "Turn the effects on or off.",
+        "Switch Power Mode by voice or open Debug View in Wand Receiver.",
+        "Power Mode controls trails, spells and on-screen animations together. Wand Receiver remembers your choice and keeps your individual effect settings.",
+        ["Install Wand Receiver on this Mac. Say “Open Magic Wand” to open it.",
+         "With Wand Receiver running, say “Power Mode on” or “Power Mode off”. You can also say “Magic Wand Power Mode on” or “Magic Wand Power Mode off”.",
+         "Say “Magic Wand Debug View” or “Open Magic Wand Debug View” to see diagnostics, even from Settings."],
+        "Hey Mac checks the saved switch before confirming a change. If the change is unconfirmed, check Power Mode in Wand Receiver.",
+        ("Explore Magic Wand","https://ethansk.github.io/magic-wand/"),
+        [("Power Mode on","On","Wand Receiver enables your chosen effects."),("Power Mode off","Off","Your effect settings stay saved."),("Magic Wand Debug View","Debug View","Wand Receiver shows diagnostics.")]),
     "codex-voice": (
         "Codex Voice", "A conversation, one phrase away.",
         "Start a Codex Voice call, mute your mic or silence spoken replies.",
@@ -135,6 +145,7 @@ def icon(key):
     paths={
         'agent-flow':'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',
         'agent-flow-bridge':'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM10 8l6 4-6 4Z',
+        'magic-wand':'M3 18 15 6l3 3L6 21ZM12 9l3 3M6 2v6M3 5h6M19 14v6M16 17h6M20 2v3M18.5 3.5h3',
         'codex-voice':'M5 4q1-1 3 0l2 4-2 3q2 4 5 5l3-2 4 2q1 1 0 3c-2 5-10 0-14-5C3 10 2 6 5 4Z',
         'codex-model-bar':'M3 18a10 10 0 1 1 18 0H3ZM12 15l5-6M6 12h1m5-5v1',
         'spotify':'M9 18a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0V6l11-2v12a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0M9 10l11-2',
