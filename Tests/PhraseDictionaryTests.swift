@@ -146,7 +146,27 @@ import Foundation
         }
         // New commands need an explicit spelling decision. Left still requires "half";
         // Full already has Fullscreen / Full screen. Avoid guesses like "left have" or "fool".
-        let exactOnlyDefaults: Set<PhraseSlot> = [.leftHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .backPhrase, .outputVolumePhrase]
+        let exactOnlyDefaults: Set<PhraseSlot> = [.leftHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .backPhrase, .outputVolumePhrase,
+            .wandPowerOffPhrase, .wandDebugPhrase]
+        // Splitting “debug” changes only word boundaries. The exact matcher already
+        // owns these forms even with alternate spellings switched off.
+        for phrase in ["Magic Wand Debug View", "Open Magic Wand Debug View"] {
+            let pattern = PhrasePattern(slot: .wandDebugPhrase, text: phrase, similar: false, dictionaries: configured)
+            let split = phrase.replacingOccurrences(of: "Debug", with: "de bug")
+            check(stockRows[.wandDebugPhrase]?.contains(phrase) == true
+                && pattern.kind(for: split) == .exact
+                && pattern.matches(in: PhraseMatcher.words(split)).count == 1,
+                "A split Debug View still has one exact match")
+        }
+        // “Magic one” is a correction to the Wand name. Keep short “Power Mode off”
+        // exact so that dropping the name cannot introduce a looser off command.
+        let wandOff = PhraseSlot.wandPowerOffPhrase
+        let qualifiedOff = "Magic Wand Power Mode off"
+        check(stockRows[wandOff]?.contains(qualifiedOff) == true
+            && PhrasePattern(slot: wandOff, text: qualifiedOff, similar: true, dictionaries: configured)
+                .kind(for: "Magic one power mode off") == .dictionary
+            && PhrasePattern(slot: wandOff, text: wandOff.defaultText, similar: true, dictionaries: configured)
+                .kind(for: "Magic one power mode off") == nil, "Only the qualified off command accepts a Wand spelling")
         check(stockRows[.outputVolumePhrase]?.contains("Set volume") == true
             && !PhraseSlot.outputVolumePhrase.stockSpellings(for: "Set volume").isEmpty, "The former primary retains its finite stock spellings as its own legacy row")
         for slot in PhraseSlot.allCases {
@@ -156,7 +176,7 @@ import Foundation
                 check(PhrasePattern(slot: slot, text: slot.defaultText, similar: false, dictionaries: configured)
                     .kind(for: slot.defaultText) == .exact, "An empty optional dictionary retains exact canonical recognition")
             } else {
-                check(!builtIn.isEmpty, "Existing primary commands retain their finite spelling lists")
+                check(!builtIn.isEmpty, "Existing primary commands retain their finite spelling lists (\(slot.rawValue))")
             }
             for phrase in stockRows[slot] ?? [] {
                 let pattern = PhrasePattern(slot: slot, text: phrase, similar: true, dictionaries: configured)
