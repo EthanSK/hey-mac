@@ -3,11 +3,12 @@ import SwiftUI
 // Home and the group switch share the same list of commands. A group remembers
 // only which switches it turned off; enabled commands still have a single owner.
 enum HomeIntegration: String, CaseIterable, Identifiable {
-    case codex, modelBar, video, agentFlow, spotify, audio, hue
+    case codex, modelBar, video, agentFlow, wand, spotify, audio, hue
     var id: String { rawValue }
     var title: String {
         switch self {
         case .agentFlow: "Agent Flow"
+        case .wand: "Magic Wand"
         case .video: "Agent Flow Bridge"
         case .codex: "Codex Voice"
         case .modelBar: "Codex Model Bar"
@@ -19,6 +20,7 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .agentFlow: "waveform"
+        case .wand: "wand.and.stars"
         case .video: "play.rectangle"
         case .codex: "phone"
         case .modelBar: "speedometer"
@@ -29,6 +31,7 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
+        case .wand: "Requires Wand Receiver. Open Debug View or turn Power Mode on and off while the receiver is running."
         case .agentFlow: "Dictation requires Agent Flow. Sending to a chat also needs Codex. Add “new chat” to send to a new chat. Otherwise it goes to the chat selected when recording starts."
         case .video: "Video and exact zoom levels require Google Chrome, the Agent Flow Bridge app and its Chrome extension."
         case .codex: "Calls require the Codex app with Voice available."
@@ -44,6 +47,7 @@ enum HomeIntegration: String, CaseIterable, Identifiable {
         let slots: [PhraseSlot]
         switch self {
         case .agentFlow: slots = [.agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase]
+        case .wand: slots = PhraseSlot.wandSlots
         case .video: slots = PhraseSlot.videoSlots + [.setZoomPhrase]
         case .codex: slots = PhraseSlot.homeVoiceSlots + [.showChatPhrase]
         case .modelBar: slots = [.setSpeedPhrase]

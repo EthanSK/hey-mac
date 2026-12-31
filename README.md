@@ -49,6 +49,8 @@ Sentence detection is a separate, local choice in each command’s gear. Back st
 | **Quit Safari**, **Quit app Safari** | Asks an open app to quit. If you have unsaved work, the app can still ask you about it. Hey Mac never forces an app to close, and it won’t quit Finder or itself. |
 | **Minimise Safari**, **Minimize Safari** | Minimises the app’s current window to the Dock. Requires Accessibility access. |
 | **Full screen Safari**, **Fullscreen Safari** | Puts the app’s current window in macOS full screen. To fill the desktop instead, say the app first: **Safari full screen**. Requires Accessibility access. |
+| **Power Mode on** / **Power Mode off** | Changes the saved Power Mode switch in Wand Receiver. You can also say **Magic Wand Power Mode on** or **Magic Wand Power Mode off**. |
+| **Magic Wand Debug View** | Opens Wand Receiver’s diagnostics. **Open Magic Wand Debug View** works too. |
 | **Start timer five**, **Set timer thirty seconds** / **Stop timer** | Starts or stops a timer in the Mac’s Clock app. A number on its own means minutes. Stop chooses a ringing timer first. See [Timer](#timer). Requires Accessibility access. |
 | **Show voice** | Opens the current Voice conversation in Codex, or the most recent saved Voice chat after a call. |
 | **Show chat kitchen audio** | Finds an approximate chat title and shows one clear match in the Codex editor. Searches pinned chats by default; turn off **Search pinned chats only** in its Home gear to include other local Codex chats. Similar or duplicate names need more of the title. Titles are data, so command words inside a title do not run other actions. This opens the chat without starting Voice. |
@@ -283,6 +285,10 @@ In **More Settings**, choose how long to wait before resuming. The default is 50
 **View audio graph** shows ten seconds of microphone levels. The blue line shows what remains after filtering. The percentage estimates the drop in level over the last second. Shading marks detected speech. A pause mark appears when the browser confirms a microphone pause.
 
 Hey Mac doesn’t identify the speaker. Other nearby voices can count. Very short words can be missed. A changing echo or audio outside the comparison window can still cause unwanted pauses.
+
+### Magic Wand
+
+In **Home → Commands → Magic Wand**, edit the phrases or switch off individual commands. Power Mode needs Wand Receiver running. Hey Mac checks the saved switch after each change and leaves the individual animation settings alone. **Open Magic Wand** still opens Wand Receiver through the usual app command.
 
 ### Timer
 

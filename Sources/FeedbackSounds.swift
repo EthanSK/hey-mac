@@ -217,6 +217,7 @@ private final class FeedbackPlaybackGeneration: @unchecked Sendable {
         case setZoom = "SetZoom"
         case quitApp = "QuitApp", minimiseApp = "MinimiseApp", fullScreenApp = "FullScreenApp"
         case startTimer = "StartTimer", stopTimer = "StopTimer", stopNamedTimer = "StopNamedTimer"
+        case wandPowerOn = "WandPowerOn", wandPowerOff = "WandPowerOff", wandDebug = "WandDebug"
     }
     // Ethan's “own sound effects” follow the existing removable command, not the
     // common micLight dispatch key, a room UUID or the spelling that matched.
@@ -656,6 +657,9 @@ extension PhraseSlot {
         case .codexWidePhrase: return .codexWide
         case .startTimerPhrase: return .startTimer
         case .stopTimerPhrase: return .stopTimer
+        case .wandPowerOnPhrase: return .wandPowerOn
+        case .wandPowerOffPhrase: return .wandPowerOff
+        case .wandDebugPhrase: return .wandDebug
         case .stopNamedTimerPhrase: return .stopNamedTimer
         }
     }

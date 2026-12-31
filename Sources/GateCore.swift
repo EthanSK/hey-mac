@@ -112,6 +112,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     // Ethan's “set timer X number of minutes … and have stop”. Clock on this Mac owns the timers.
     // Two of these share the one Stop timer row: the plain phrase, and one followed by a name.
     case startTimerPhrase, stopTimerPhrase, stopNamedTimerPhrase
+    case wandPowerOnPhrase, wandPowerOffPhrase, wandDebugPhrase
+    static let wandSlots: [Self] = [.wandPowerOnPhrase, .wandPowerOffPhrase, .wandDebugPhrase]
+    var isWand: Bool { Self.wandSlots.contains(self) }
     var isTimer: Bool { self == .startTimerPhrase || self == .stopTimerPhrase || self == .stopNamedTimerPhrase }
     var isHueControl: Bool { self == .lightBrightnessPhrase || self == .lightColourPhrase }
     var isWindowSize: Bool { self == .leftHalfPhrase || self == .rightHalfPhrase || self == .topHalfPhrase || self == .bottomHalfPhrase || self == .fullWindowPhrase }
@@ -169,6 +172,7 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .setSpeedPhrase: return "Set speed phrase"
         case .startTimerPhrase: return "Start timer phrase"
         case .stopTimerPhrase: return "Stop timer phrase"
+        case .wandPowerOnPhrase, .wandPowerOffPhrase, .wandDebugPhrase: return action.settingsTitle + " phrase"
         case .stopNamedTimerPhrase: return "Stop named timer phrase"
         }
     }
@@ -257,6 +261,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .setSpeedPhrase: return "Set speed"
         case .startTimerPhrase: return "Start timer"
         case .stopTimerPhrase: return "Stop timer"
+        case .wandPowerOnPhrase: return "Power Mode on"
+        case .wandPowerOffPhrase: return "Power Mode off"
+        case .wandDebugPhrase: return "Open Magic Wand Debug View"
         // Not “Stop timer called …”: plain “Stop timer” would then have to wait for a
         // possible name, even while a timer is ringing.
         case .stopNamedTimerPhrase: return "Stop named timer"
@@ -294,7 +301,7 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
     }
     var controlsMusic: Bool { [.pauseMusicPhrase, .playMusicPhrase, .spotifyVolumePhrase, .nextTrackPhrase].contains(self) }
     // Desktop phrases act on Mac apps and never reach Codex Voice either.
-    var controlsDesktop: Bool { isHueControl || isTimer || isWindowSize || isAppAction || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
+    var controlsDesktop: Bool { isWand || isHueControl || isTimer || isWindowSize || isAppAction || [.switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .outputVolumePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase].contains(self) }
     // Ethan's later “Actually, no … above unsilence” replaces Silence-first: the pair
     // follows the microphone rows, preserving every other row's relative order. — GPT-6.1 Sol
     static let voiceSlots = allCases.filter { !$0.controlsVideo && !$0.controlsMusic && !$0.controlsDesktop }
@@ -481,6 +488,11 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
                                 "Set timer": ["Set a timer", "Set the timer", "Set timer to", "Set the timer to"]],
             .stopTimerPhrase: ["Stop timer": ["Stop the timer", "Stop my timer"],
                                "Cancel timer": ["Cancel the timer", "Cancel my timer"]],
+            .wandPowerOnPhrase: ["Power Mode on": ["Power mode won"],
+                                 "Magic Wand Power Mode on": ["Magic wand power mode won", "Magic one power mode on"]],
+            .wandPowerOffPhrase: ["Magic Wand Power Mode off": ["Magic one power mode off"]],
+            .wandDebugPhrase: ["Magic Wand Debug View": ["Magic wand de bug view"],
+                               "Open Magic Wand Debug View": ["Open magic wand de bug view"]],
             .stopNamedTimerPhrase: ["Stop named timer": ["Stop the named timer", "Stop name timer"]],
             // The prefix's spellings also extend every named-microphone phrase. The retired
             // stock text keeps its forms for anyone who re-adds it as a row. — Claude Opus 5.5
@@ -577,6 +589,9 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
         case .setSpeedPhrase: return .setSpeed
         case .startTimerPhrase: return .startTimer
         case .stopTimerPhrase, .stopNamedTimerPhrase: return .stopTimer
+        case .wandPowerOnPhrase: return .wandPowerOn
+        case .wandPowerOffPhrase: return .wandPowerOff
+        case .wandDebugPhrase: return .wandDebug
         }
     }
 }
@@ -594,6 +609,7 @@ enum PhraseAction: String, CaseIterable {
     case muteChat, unmuteChat // OI-187 combined microphone and speaker commands. — Claude Opus 5.5
     case quitApp, minimiseApp, fullScreenApp
     case startTimer, stopTimer
+    case wandPowerOn, wandPowerOff, wandDebug
     // Former “brackets Codex” scope stays on the microphone/speed rows. Ethan's
     // 28 November exact Voice titles already name call playback/start/end. — GPT-6.1 Sol
     var settingsTitle: String {
@@ -641,6 +657,9 @@ enum PhraseAction: String, CaseIterable {
         case .setSpeed: return "Set speed (Codex Voice)"
         case .startTimer: return "Start timer"
         case .stopTimer: return "Stop timer"
+        case .wandPowerOn: return "Turn on Power Mode"
+        case .wandPowerOff: return "Turn off Power Mode"
+        case .wandDebug: return "Open Debug View"
         }
     }
     var slots: [PhraseSlot] { PhraseSlot.allCases.filter { $0.action == self } }
@@ -869,6 +888,7 @@ enum PhraseList {
     private static let windowDirectionDefaultsKey = "windowDirectionDefaults20261224"
     private static let minimizeAppDefaultsKey = "minimizeAppDefault20261225"
     private static let timerDefaultsKey = "timerPhrases20261226"
+    private static let wandDefaultsKey = "wandPhrases20261231"
     private static let hueShortDefaultsKey = "hueLightShortPhrases20261224"
     private static let speakerSilenceDefaultsKey = "speakerSilencePhrase20261222"
     static let outputVolumePrimaryDefaultsKey = "outputVolumePrimary20261208"
@@ -964,7 +984,20 @@ enum PhraseList {
             (minimizeAppDefaultsKey, [(.minimiseAppPhrase, ["Minimize app"])]),
             // “Set timer” and “Start timer” do the same thing, and so do Stop and Cancel. Each is an
             // editable row that also works with alternate spellings off.
-            (timerDefaultsKey, [(.startTimerPhrase, ["Set timer"]), (.stopTimerPhrase, ["Cancel timer"])])
+            (timerDefaultsKey, [(.startTimerPhrase, ["Set timer"]), (.stopTimerPhrase, ["Cancel timer"])]),
+            // Ethan wants both “Power Mode on” and the qualified “Magic Wand Power Mode on”.
+            // Word order is an editable choice. Spelling corrections live on their own rows.
+            (wandDefaultsKey, [
+                (.wandPowerOnPhrase, ["Magic Wand Power Mode on", "Magic Power Mode on", "Wand Power Mode on",
+                    "Turn on Power Mode", "Turn Power Mode on", "Turn on Magic Wand Power Mode",
+                    "Turn Magic Wand Power Mode on", "Enable Magic Wand Power Mode"]),
+                (.wandPowerOffPhrase, ["Magic Wand Power Mode off", "Magic Power Mode off", "Wand Power Mode off",
+                    "Turn off Power Mode", "Turn Power Mode off", "Turn off Magic Wand Power Mode",
+                    "Turn Magic Wand Power Mode off", "Disable Magic Wand Power Mode"]),
+                (.wandDebugPhrase, ["Magic Wand Debug View", "Show Magic Wand Debug View", "Open Magic Wand Debug",
+                    "Magic Wand Debug", "Open Magic Wand Diagnostics", "Show Magic Wand Diagnostics",
+                    "Magic Wand Diagnostics", "Open Wand Debug View", "Wand Debug View"])
+            ])
         ]
     // Store each batch once. A deleted row stays deleted when a later version adds defaults.
     // Returns the Chat audio split's refused pairs (OI-187) so the caller can log them;
@@ -986,7 +1019,7 @@ enum PhraseList {
                 return phrases + phrases.flatMap { dictionaries[slot.spellingKey(for: $0)] ?? [] }
             }.map(key))
             if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerUnsilencedDefaultsKey,
-                speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey, timerDefaultsKey].contains(batch.key) {
+                speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey, timerDefaultsKey, wandDefaultsKey].contains(batch.key) {
                 // An existing custom script keeps its exact phrase. Unknown custom-file state
                 // defers this batch until the normal loader can establish those owners.
                 guard let customPhrases else { continue }

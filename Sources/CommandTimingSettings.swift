@@ -23,8 +23,9 @@ struct CommandTimingSettings: Equatable {
     // separate from an explicit choice, including when the app switch is off.
     // Open, Show and Switch all resolve through the same Home command. Ethan
     // heard "open code" in a video. Require the start gap even during playback.
-    static let sensitive: Set<String> = [PhraseSlot.backPhrase.rawValue, PhraseSlot.zoomInPhrase.rawValue,
-        PhraseSlot.switchAppPhrase.rawValue, PhraseSlot.leftHalfPhrase.rawValue]
+    static let sensitive: Set<String> = Set([PhraseSlot.backPhrase.rawValue, PhraseSlot.zoomInPhrase.rawValue,
+        PhraseSlot.switchAppPhrase.rawValue, PhraseSlot.leftHalfPhrase.rawValue])
+        .union(PhraseSlot.wandSlots.map(\.rawValue))
     // Quit, Minimise and Full screen act on another app's work. They need a pause on both
     // sides even when the app switch is off. Choosing Off for the command itself still wins.
     static let alwaysPaused = Set(PhraseSlot.allCases.filter(\.isAppAction).map(\.rawValue))

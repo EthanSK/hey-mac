@@ -313,6 +313,24 @@ struct DesktopCommandResult: Equatable {
         }
     }
 
+    // “Magic Wand Debug View” must send a reopen, even if Receiver is already
+    // frontmost in Settings. Only the actual Receiver owns the diagnostics pane.
+    func openWandDebug(valid: () -> Bool, willAttempt: () -> Bool, attempted: () -> Void) async -> DesktopCommandResult {
+        if let unavailable = unavailable() { return unavailable }
+        let receiver = AppNameSpellings.wandReceiverID
+        var matches = environment.running().filter { $0.id == receiver }
+        if matches.isEmpty {
+            let installed = await installedApps()
+            matches = environment.running().filter { $0.id == receiver }
+            if matches.isEmpty { matches = installed.filter { $0.id == receiver } }
+        }
+        guard matches.count == 1, let app = matches.first else {
+            return .init(message: "Couldn’t identify Wand Receiver.", diagnostic: "not-resolved")
+        }
+        return await carry(.open(app), valid: valid, willAttempt: { _ in willAttempt() },
+                           attempted: attempted, dispatched: {})
+    }
+
     func openIdentified(_ app: AppCandidate, valid: () -> Bool) async -> DesktopCommandResult {
         let running = environment.running().first { $0.id == app.id }
         return await carry(running.map(AppCommandDecision.activate) ?? .open(app), valid: valid, dispatched: {})

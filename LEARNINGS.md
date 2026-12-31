@@ -1,5 +1,9 @@
 # Hey Mac engineering notes
 
+## Testing nested phrases
+
+With “Magic Wand Power Mode on”, the detector chose all five words, but the timer for the gap after speech could land on “Wand Power Mode on”. Keep the full phrase and timer together. [The Wand speech test](Tests/AgentControlIntegration/CommandAdmissionIntegrationTests.swift) supplies each partial and repeats the final with a known app. Check one action, the disabled command, and plain “Open Magic Wand” separately. A final text match alone missed this.
+
 ## Focused reply checks
 
 Self-improved — 2026-12-28. The [reply integration tests](Tests/AgentControlIntegration/NotificationReplyIntegrationTests.swift) and outline checks gave feedback in under a minute on an incremental build while the broader suite was still running unrelated command cases after ten minutes.

@@ -465,6 +465,7 @@ import XCTest
         let all = HomeIntegration.allCases.flatMap(\.commands) + MacCommandGroup.allCases.flatMap(\.commands)
         XCTAssertEqual(all.map(\.id).sorted(), HomeCommand.all.map(\.id).sorted())
         XCTAssertEqual(all.first?.slots.first, .wakePhrase)
+        XCTAssertEqual(HomeIntegration.wand.commands.flatMap(\.slots), PhraseSlot.wandSlots)
         XCTAssertEqual(HomeIntegration.audio.commands, [.speakerOutput])
         XCTAssertEqual(HomeIntegration.hue.commands.flatMap(\.slots), [.lightBrightnessPhrase, .lightColourPhrase])
         XCTAssertEqual(HomeIntegration.agentFlow.commands.flatMap(\.slots),

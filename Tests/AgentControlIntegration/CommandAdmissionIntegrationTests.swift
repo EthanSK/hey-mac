@@ -537,6 +537,80 @@ import XCTest
         _ = await model.commandFixtureTeardown()
     }
 
+    func testWandCommandsThroughSpeech() async throws {
+        let model = try model(Effects(), timing: true)
+        var env = DesktopCommands.Environment()
+        env.session = { .interactive }
+        env.running = { [AppCandidate(id: AppNameSpellings.wandReceiverID, names: ["Wand Receiver"], pid: 51)] }
+        env.installed = { [] }
+        env.open = { _ in XCTFail("No launch"); return false }
+        env.activate = { _ in XCTFail("No activation"); return false }
+        model.desktopCommands = DesktopCommands(environment: env)
+        var runs: [String] = []
+        XCTAssertTrue(model.recordCommandFixtureDispatch { action, target, _ in runs.append(action + (target.isEmpty ? "" : "=" + target)) })
+        _ = try XCTUnwrap(model.armCommandFixtureIsolation())
+        model.soundEffects = false
+        model.commandFixtureRunningModel(.nemotron560)
+        let on = PhraseSlot.wandPowerOnPhrase.rawValue, off = PhraseSlot.wandPowerOffPhrase.rawValue, debug = PhraseSlot.wandDebugPhrase.rawValue
+        func check(_ speech: String, _ expected: [String]) async throws {
+            runs.removeAll()
+            let words: [SpeechOccurrenceTimings.Span] = PhraseMatcher.words(speech).enumerated().map { i, word in
+                (word, 1 + Double(i) * 0.15, 1.12 + Double(i) * 0.15)
+            }
+            let now = Diagnostics.now
+            for i in 1...words.count {
+                let partial = Array(words.prefix(i)), last = try XCTUnwrap(partial.last).end
+                XCTAssertTrue(model.commandFixtureFrame(partial.map(\.word).joined(separator: " "), reset: i == 1,
+                    timings: partial, capturedAt: now, inputAudioTime: last, liveDeadline: now + 3,
+                    nativeCustomGrouping: true, audioTime: last))
+            }
+            XCTAssertEqual(runs, [], "Before the end: " + speech)
+            let end = try XCTUnwrap(words.last).end + 0.4
+            for _ in 0..<2 {
+                XCTAssertTrue(model.commandFixtureFrame(speech, timings: words, finalized: true, capturedAt: now,
+                    inputAudioTime: end, liveDeadline: now + 3, nativeCustomGrouping: true, audioTime: end))
+                await model.commandFixtureEndingTask?.value
+            }
+            if speech == "Open Magic Wand" {
+                model.commandFixtureQuiet(seconds: 1, capturedAt: now + 1, inputTime: end + 1, deadline: now + 3)
+            }
+            XCTAssertEqual(runs, expected, speech)
+        }
+        try await check("Open Magic Wand", ["app=" + AppNameSpellings.wandReceiverID])
+        for phrase in ["Power Mode on", "Magic Wand Power Mode on", "Magic power mode on", "Turn on Magic Wand Power Mode",
+                       "Magic one Power Mode on", "Turn Magic Wand Power Mode on", "Wand Power Mode on"] {
+            try await check(phrase, [on])
+        }
+        for phrase in ["Power Mode off", "Magic Wand Power Mode off", "Turn Power Mode off"] {
+            try await check(phrase, [off])
+        }
+        for phrase in ["Magic Wand Debug View", "Open Magic Wand Debug View", "Show Magic Wand Debug View", "Magic Wand Diagnostics"] {
+            try await check(phrase, [debug])
+        }
+        for phrase in ["Power Mode", "Turn on", "Debug View", "Don't turn on Magic Wand Power Mode",
+                       "we have power mode off", "Magic Wand power mode on the screen"] {
+            try await check(phrase, [])
+        }
+        // Exercise every default and its spellings through successive partial
+        // hypotheses, including a Receiver already known by the app matcher.
+        for slot in PhraseSlot.wandSlots {
+            let patterns = model.patterns(for: slot)
+            XCTAssertGreaterThan(patterns.count, 1)
+            for pattern in patterns {
+                try await check(pattern.text, [slot.rawValue])
+                for spelling in slot.stockSpellings(for: pattern.text, in: model.phraseConfiguration) {
+                    try await check(spelling, [slot.rawValue])
+                }
+            }
+        }
+        model.setIntegration(.wand, enabled: false)
+        try await check("Magic Wand Power Mode on", [])
+        try await check("Open Magic Wand Debug View", [])
+        model.setIntegration(.wand, enabled: true)
+        try await check("Magic Wand Power Mode off", [off])
+        _ = await model.commandFixtureTeardown()
+    }
+
     // Only the simulated dispatch sink runs. No Clock window, alert or timer is touched.
     func testTimerCommandsThroughSpeech() async throws {
         let model = try model(Effects(), timing: false)

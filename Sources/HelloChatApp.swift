@@ -1764,6 +1764,9 @@ private extension PhraseSlot {
         case .backPhrase: return "Say “Go back” to send the standard Back mouse button, like Agentic Mouse. The active app decides how to handle it."
         case .forwardPhrase: return "Say “Go forward” or “Go forth” to send the standard Forward mouse button, like Agentic Mouse. The active app decides how to handle it."
         case .youtubeVolumePhrase: return "Sets the chosen YouTube player’s volume from 0 to 100 through Agent Flow. \(PhraseSlot.volumeChangeHelp) \(PhraseSlot.youtubeVolumePhrase.historyHelp) Playing, paused and mute states stay the same. Requires the updated bridge and extension."
+        case .wandPowerOnPhrase: return "Turns on Power Mode in Wand Receiver. Your individual animation settings stay as you chose them."
+        case .wandPowerOffPhrase: return "Turns off Power Mode in Wand Receiver. Your individual animation settings stay as you chose them."
+        case .wandDebugPhrase: return "Opens Debug View in Wand Receiver, even if you’re in Settings."
         case .startTimerPhrase: return "Starts a timer in the Mac’s Clock app. Say “Start timer five” for five minutes, or add seconds, minutes or hours. Choose a length under 24 hours. Clock can open behind your other windows. Needs Accessibility access."
         case .stopTimerPhrase, .stopNamedTimerPhrase: return "Stops a ringing timer first, even one you started in Clock. Otherwise, it cancels the only running timer. With several, say “Stop named timer” and its name. Alarms aren’t touched. Needs Accessibility access."
         case .lightBrightnessPhrase, .lightColourPhrase:

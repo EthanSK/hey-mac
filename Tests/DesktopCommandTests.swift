@@ -152,10 +152,10 @@ private final class Probe {
         // Existing keys/defaults stay in order; Width and Show chat append their own entries.
         check(PhraseSlot.voiceSlots.count == 9 && PhraseSlot.voiceSlots.contains(.muteChatPhrase) && PhraseSlot.voiceSlots.contains(.unmuteChatPhrase)
               && PhraseSlot.videoSlots == [.pauseVideoPhrase, .playVideoPhrase, .rewindVideoPhrase, .rewindFivePhrase, .rewindTenPhrase, .youtubeVolumePhrase], "Existing groups remain intact alongside the two combined Voice controls")
-        check(PhraseSlot.desktopSlots == [.lightBrightnessPhrase, .lightColourPhrase, .outputVolumePhrase, .switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase, .startTimerPhrase, .stopTimerPhrase, .stopNamedTimerPhrase], "Desktop fields follow them")
-        check(PhraseSlot.desktopSlots.map(\.rawValue) == ["lightBrightnessPhrase", "lightColourPhrase", "outputVolumePhrase", "switchAppPhrase", "openAppPhrase", "switchInputPhrase", "zoomInPhrase", "zoomOutPhrase", "setZoomPhrase", "showVoicePhrase", "backPhrase", "forwardPhrase", "setSpeedPhrase", "showTranscriptionPhrase", "codexWidthHalfPhrase", "codexWidePhrase", "showChatPhrase", "agentFlowPhrase", "stopAgentFlowPhrase", "sendAgentFlowPhrase", "leftHalfPhrase", "rightHalfPhrase", "topHalfPhrase", "bottomHalfPhrase", "fullWindowPhrase", "quitAppPhrase", "minimiseAppPhrase", "fullScreenAppPhrase", "startTimerPhrase", "stopTimerPhrase", "stopNamedTimerPhrase"], "Canonical preference names")
+        check(PhraseSlot.desktopSlots == [.lightBrightnessPhrase, .lightColourPhrase, .outputVolumePhrase, .switchAppPhrase, .openAppPhrase, .switchInputPhrase, .zoomInPhrase, .zoomOutPhrase, .setZoomPhrase, .showVoicePhrase, .backPhrase, .forwardPhrase, .setSpeedPhrase, .showTranscriptionPhrase, .codexWidthHalfPhrase, .codexWidePhrase, .showChatPhrase, .agentFlowPhrase, .stopAgentFlowPhrase, .sendAgentFlowPhrase, .leftHalfPhrase, .rightHalfPhrase, .topHalfPhrase, .bottomHalfPhrase, .fullWindowPhrase, .quitAppPhrase, .minimiseAppPhrase, .fullScreenAppPhrase, .startTimerPhrase, .stopTimerPhrase, .stopNamedTimerPhrase, .wandPowerOnPhrase, .wandPowerOffPhrase, .wandDebugPhrase], "Desktop fields follow them")
+        check(PhraseSlot.desktopSlots.map(\.rawValue) == ["lightBrightnessPhrase", "lightColourPhrase", "outputVolumePhrase", "switchAppPhrase", "openAppPhrase", "switchInputPhrase", "zoomInPhrase", "zoomOutPhrase", "setZoomPhrase", "showVoicePhrase", "backPhrase", "forwardPhrase", "setSpeedPhrase", "showTranscriptionPhrase", "codexWidthHalfPhrase", "codexWidePhrase", "showChatPhrase", "agentFlowPhrase", "stopAgentFlowPhrase", "sendAgentFlowPhrase", "leftHalfPhrase", "rightHalfPhrase", "topHalfPhrase", "bottomHalfPhrase", "fullWindowPhrase", "quitAppPhrase", "minimiseAppPhrase", "fullScreenAppPhrase", "startTimerPhrase", "stopTimerPhrase", "stopNamedTimerPhrase", "wandPowerOnPhrase", "wandPowerOffPhrase", "wandDebugPhrase"], "Canonical preference names")
         check(PhraseSlot.desktopSlots.map(\.defaultText) == ["Set light brightness", "Set light colour", "Volume", "Switch app", "Open app", "Switch input", "Zoom in", "Zoom out", "Set zoom",
-            "Show voice", "Go back", "Go forward", "Set speed", "Show live transcription", "Codex width half", "Codex wide", "Show chat", "Start Agent Flow", "Stop Agent Flow", "Send Agent Flow", "Left half", "Right half", "Top half", "Bottom half", "Full", "Quit app", "Minimise app", "Full screen app", "Start timer", "Stop timer", "Stop named timer"], "Defaults")
+            "Show voice", "Go back", "Go forward", "Set speed", "Show live transcription", "Codex width half", "Codex wide", "Show chat", "Start Agent Flow", "Stop Agent Flow", "Send Agent Flow", "Left half", "Right half", "Top half", "Bottom half", "Full", "Quit app", "Minimise app", "Full screen app", "Start timer", "Stop timer", "Stop named timer", "Power Mode on", "Power Mode off", "Open Magic Wand Debug View"], "Defaults")
         check(PhraseSlot.outputVolumePhrase.previousVoiceDefault == "Set volume", "The former output primary remains a supported legacy row")
         check(PhraseSlot.switchAppPhrase.example != nil && PhraseSlot.openAppPhrase.example == nil && PhraseSlot.zoomInPhrase.example == nil,
               "The combined app setting carries one example")
@@ -1195,6 +1195,18 @@ private final class Probe {
             let refused = await controller.perform(matches[0], spellings: excluded)
             let partial = await controller.perform(command(.openApp, "Magic", bare: true))
             check(refused.diagnostic == "ignored" && partial.diagnostic == "ignored" && calls.count == 1, "No excluded or partial dispatch")
+            var attempts = 0
+            let debug = await controller.openWandDebug(valid: { true }, willAttempt: { true }, attempted: { attempts += 1 })
+            check(debug.diagnostic == "frontmost" && attempts == 1 && calls.count == 2
+                && calls.last == (active ? activeWand : installedWand), "Debug sends one exact open, even when running")
+            _ = await controller.openWandDebug(valid: { true }, willAttempt: { false }, attempted: { attempts += 1 })
+            check(attempts == 1 && calls.count == 2, "Expired debug request has no effect")
+            let other = AppCandidate(id: "fixture.same-name", names: ["Magic Wand"], url: wandURL, pid: 223)
+            wandEnvironment.running = { active ? [activeWand, activeWand] : [other] }
+            wandEnvironment.installed = { [other] }
+            let missing = await DesktopCommands(environment: wandEnvironment).openWandDebug(
+                valid: { true }, willAttempt: { true }, attempted: { attempts += 1 })
+            check(missing.diagnostic == "not-resolved" && attempts == 1, "No ambiguous or name-only debug open")
         }
         print("Magic Wand detection, alias ownership, exact launch and reopen checks passed")
 

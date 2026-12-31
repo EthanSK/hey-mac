@@ -1323,6 +1323,7 @@ private extension SpokenCommandJournal.Phase {
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.finalizationWait(over: range)
         case .sendAgentFlowPhrase: return sendAgentFlowDetector.finalizationWait(over: range)
         case .stopTimerPhrase: return stopTimerDetector.finalizationWait(over: range)
+        case .wandPowerOnPhrase, .wandPowerOffPhrase, .wandDebugPhrase: return wandDetector.finalizationWait(over: range)
         case .switchInputPhrase: return max(switchInputDetector.finalizationWait(over: range), switchInputNamedDetector.finalizationWait(over: range))
         case .zoomInPhrase: return zoomPhraseDetectors.finalizationWait(.zoomIn, range: range)
         case .zoomOutPhrase: return zoomPhraseDetectors.finalizationWait(.zoomOut, range: range)
@@ -1830,6 +1831,36 @@ private extension SpokenCommandJournal.Phase {
             measuredFinalizationWait: command.finalizationWait, serialGroup: "clock.timers", repeatCounts: false,
             onAccepted: { timerRequests[command.id] = .init(root: $0, target: target) }, repeatAction: run) { run(id) }
     }
+    private func requestWand(_ slot: PhraseSlot, receipt id: UUID) {
+        guard !commandFixtureRefuses("magicWand") else { finishCommand(id, .failedBeforeDispatch); return }
+        Task { [weak self] in
+            guard let self else { return }
+            let valid = { !self.quitting && self.commandAvailability.isEnabled(slot) && self.repetitions.shouldRun(id) }
+            guard valid(), let permission = repetitions.dispatchPermission(for: id) else {
+                finishCommand(id, .superseded); return
+            }
+            if slot == .wandDebugPhrase {
+                var attempted = false
+                let result = await desktopCommands.openWandDebug(valid: valid,
+                    willAttempt: { (try? permission.claimDispatch()) != nil }, attempted: { attempted = true })
+                // macOS can confirm the app came forward but doesn't report its selected pane.
+                let sent = ["frontmost", "dispatched"].contains(result.diagnostic)
+                finishCommand(id, sent ? .submitted : (attempted ? .unknown : .failedBeforeDispatch),
+                              detail: sent ? "Asked Wand Receiver to open Debug View." : result.message,
+                              hasDispatched: attempted)
+                return
+            }
+            guard slot == .wandPowerOnPhrase || slot == .wandPowerOffPhrase else {
+                finishCommand(id, .failedBeforeDispatch); return
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                WandPower().set(slot == .wandPowerOnPhrase, permission: permission)
+            }.value
+            finishCommand(id, result.confirmed ? .confirmed : (result.attempted ? .unknown : .failedBeforeDispatch),
+                          detail: result.message, hasDispatched: result.attempted)
+        }
+    }
+
     private func requestTimer(_ slot: PhraseSlot, receipt id: UUID,
                               _ work: @escaping (ClockTimers, SpokenDispatchPermission, () -> Bool) async -> ClockTimers.Result) {
         Task { [weak self] in
@@ -2440,6 +2471,15 @@ private extension SpokenCommandJournal.Phase {
     }
     @Published var stopTimerPhrase = PhraseSlot.stopTimerPhrase.savedValue() {
         didSet { UserDefaults.standard.set(stopTimerPhrase, forKey: PhraseSlot.stopTimerPhrase.rawValue); updatePhrases() }
+    }
+    @Published var wandPowerOnPhrase = PhraseSlot.wandPowerOnPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(wandPowerOnPhrase, forKey: PhraseSlot.wandPowerOnPhrase.rawValue); updatePhrases() }
+    }
+    @Published var wandPowerOffPhrase = PhraseSlot.wandPowerOffPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(wandPowerOffPhrase, forKey: PhraseSlot.wandPowerOffPhrase.rawValue); updatePhrases() }
+    }
+    @Published var wandDebugPhrase = PhraseSlot.wandDebugPhrase.savedValue() {
+        didSet { UserDefaults.standard.set(wandDebugPhrase, forKey: PhraseSlot.wandDebugPhrase.rawValue); updatePhrases() }
     }
     @Published var stopNamedTimerPhrase = PhraseSlot.stopNamedTimerPhrase.savedValue() {
         didSet { UserDefaults.standard.set(stopNamedTimerPhrase, forKey: PhraseSlot.stopNamedTimerPhrase.rawValue); updatePhrases() }
@@ -3173,6 +3213,8 @@ private extension SpokenCommandJournal.Phase {
     var clockTimers = ClockTimers() // Tests give this a fake Clock.
     private var startTimerDetector = TimerLengthPhrase()
     private var stopTimerDetector = StandaloneWake()
+    private var wandDetector = StandaloneWake()
+    private var wandPatterns: [PhrasePattern] = []
     private var stopNamedTimerDetector = TimerNamePhrase()
     private struct TimerRequest { let root: UUID; let target: String }
     private var timerRequests: [UUID: TimerRequest] = [:]
@@ -3623,6 +3665,9 @@ private extension SpokenCommandJournal.Phase {
         case .setZoomPhrase: return \.setZoomPhrase
         case .startTimerPhrase: return \.startTimerPhrase
         case .stopTimerPhrase: return \.stopTimerPhrase
+        case .wandPowerOnPhrase: return \.wandPowerOnPhrase
+        case .wandPowerOffPhrase: return \.wandPowerOffPhrase
+        case .wandDebugPhrase: return \.wandDebugPhrase
         case .stopNamedTimerPhrase: return \.stopNamedTimerPhrase
         }
     }
@@ -5017,6 +5062,7 @@ private extension SpokenCommandJournal.Phase {
                                  onDecision: ((AppCommandKind, String, AppCommandDetector.Evidence) -> Void)? = nil) -> [AppCommandCandidate] {
         detector.poll(switchPrefixes: patterns(for: .switchAppPhrase), openPrefixes: patterns(for: .openAppPhrase),
             reserved: patterns(for: .showVoicePhrase) + patterns(for: .showTranscriptionPhrase) + patterns(for: .switchInputPhrase)
+                + (configuredPatterns[.wandDebugPhrase] ?? [])
                 + activeSwitchInputCommands.map(\.pattern) + activeSpeakerCommands.map(\.pattern),
             reservedAppPrefixes: showChatPrefixes, reservedSwitchPrefixes: activeSpeakerPrefixes,
             nextCommandStart: { [self] in commandContext.sequence?.after($0) },
@@ -5847,6 +5893,7 @@ private extension SpokenCommandJournal.Phase {
         outputVolumeDetector.reset()
         hueRoots.removeAll()
         startTimerDetector.reset(); stopTimerDetector.reset(); stopNamedTimerDetector.reset()
+        wandDetector.reset()
         timerRequests.removeAll()
         brightnessDetector.reset()
         colourDetector.reset()
@@ -5890,7 +5937,12 @@ private extension SpokenCommandJournal.Phase {
                 return pattern.reservingCustomValuePhrases(savedScripts)
             }
         }
+        // Keep an existing script with the same words as a new Wand default.
+        for slot in PhraseSlot.wandSlots {
+            configuredPatterns[slot]?.removeAll { customScriptPhrases?.command(for: $0.text) != nil }
+        }
         compiledPatterns = configuredPatterns.filter { commandAvailability.isEnabled($0.key) }
+        wandPatterns = PhraseSlot.wandSlots.flatMap { compiledPatterns[$0] ?? [] }
         rebuildArgumentOwnership()
         rebuildSpeakerCommands()
         rebuildSwitchInputCommands()
@@ -6917,6 +6969,7 @@ private extension SpokenCommandJournal.Phase {
         colourDetector.audio(level: level, seconds: seconds, at: audioTime)
         startTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
         stopTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
+        wandDetector.audio(level: level, seconds: seconds, at: audioTime)
         stopNamedTimerDetector.audio(level: level, seconds: seconds, at: audioTime)
         youtubeVolumeDetector.audio(level: level, seconds: seconds, at: audioTime)
         speakerOutputDetector.audio(level: level, seconds: seconds, at: audioTime)
@@ -7175,7 +7228,17 @@ private extension SpokenCommandJournal.Phase {
                 CommandTimingCandidate(key: PhraseSlot.switchInputPhrase.rawValue, range: $0.start..<$0.end)
             }
         } : []
-        var candidates: [CommandTimingCandidate] = commandSequence.timingCandidates
+        // “Magic Wand Power Mode on” also ends in two shorter aliases. The
+        // detector keeps the whole phrase. Give its one quiet-tail timer to
+        // the same words, independent of the order of the saved aliases.
+        let timed = commandSequence.timingCandidates
+        var candidates = timed.filter { match in
+            guard PhraseSlot(rawValue: match.key)?.isWand == true else { return true }
+            return !timed.contains {
+                $0.key == match.key && $0.range.upperBound == match.range.upperBound
+                    && $0.range.lowerBound < match.range.lowerBound
+            }
+        }
         candidates.append(contentsOf: appRanges)
         candidates.append(contentsOf: titleRanges)
         candidates.append(contentsOf: customRanges)
@@ -7304,6 +7367,7 @@ private extension SpokenCommandJournal.Phase {
         colourDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         startTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         stopTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
+        wandDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         stopNamedTimerDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         youtubeVolumeDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
         speakerOutputDetector.update(ambientText, at: Diagnostics.now, timings: ambientTimings, commandSequence: ambientSequence, occurrenceTimings: occurrenceTimings)
@@ -7342,6 +7406,7 @@ private extension SpokenCommandJournal.Phase {
         case .stopAgentFlowPhrase: return stopAgentFlowDetector.permitsFixedRepeat(in: range)
         case .sendAgentFlowPhrase: return sendAgentFlowDetector.permitsFixedRepeat(in: range)
         case .stopTimerPhrase: return stopTimerDetector.permitsFixedRepeat(in: range)
+        case .wandPowerOnPhrase, .wandPowerOffPhrase, .wandDebugPhrase: return wandDetector.permitsFixedRepeat(in: range)
         case .switchInputPhrase: return switchInputNamedDetector.permitsFixedRepeat(in: range)
         // Voice audio and app requests carry their own admission checks.
         // Values have a separate revision owner. Bare input and chat titles
@@ -7525,6 +7590,7 @@ private extension SpokenCommandJournal.Phase {
             colourDetector.cancelPending(prefixes: patterns(for: .lightColourPhrase), endPatterns: endPatterns)
             startTimerDetector.cancelPending(prefixes: patterns(for: .startTimerPhrase), endPatterns: endPatterns)
             stopTimerDetector.cancelPending(patterns: patterns(for: .stopTimerPhrase), endPatterns: endPatterns)
+            wandDetector.cancelPending(patterns: wandPatterns, endPatterns: endPatterns)
             stopNamedTimerDetector.cancelPending(prefixes: patterns(for: .stopNamedTimerPhrase), endPatterns: endPatterns)
             youtubeVolumeDetector.cancelPending(prefixes: patterns(for: .youtubeVolumePhrase), endPatterns: endPatterns)
             speakerOutputDetector.cancelPending(patterns: activeSpeakerCommands.map(\.pattern), endPatterns: endPatterns)
@@ -7967,6 +8033,25 @@ private extension SpokenCommandJournal.Phase {
                             detail = self.lumaBeat.detail
                         } else { detail = self.micLight.status }
                         self.finishCommand(step, result == .confirmed ? .confirmed : .unknown, detail: detail)
+                    }
+                }
+            }
+        }
+        if let first = wandPatterns.first,
+           wandDetector.poll(at: Diagnostics.now, phrase: first.text, similar: false, rejectNegated: true,
+                patterns: wandPatterns, directOnly: true, collectOccurrences: true, utteranceEnded: utteranceEnded) {
+            standaloneWake.cancelPending(patterns: wakePatterns, endPatterns: wandPatterns)
+            for occurrence in wandDetector.occurrences {
+                guard let i = occurrence.patternIndex, wandPatterns.indices.contains(i),
+                      let slot = wandPatterns[i].registeredSlot, slot.isWand,
+                      !commandContext.claimedByApp(in: occurrence.words) else { continue }
+                starts.add(covering: occurrence.words) { [self] in
+                    guard !quitting, commandAvailability.isEnabled(slot) else { return }
+                    if let id = reserveSpeech(slot.rawValue, range: occurrence.words,
+                        measuredFinalizationWait: occurrence.finalizationWait, revealHome: false,
+                        serialGroup: "wand.receiver",
+                        repeatAction: { [weak self] id in self?.requestWand(slot, receipt: id) }) {
+                        requestWand(slot, receipt: id)
                     }
                 }
             }

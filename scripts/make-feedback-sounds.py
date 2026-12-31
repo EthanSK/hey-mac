@@ -263,6 +263,11 @@ write("MinimiseApp", mix(0.27, (0, 1, reed(0.15, glide(900, 240, 0.15, 1.5), 2, 
                          (0.19, 0.6, strike(1567.98, 0.07, FELT, 35))))
 # Full screen: one low root opens overtone by overtone until it fills the space.
 write("FullScreenApp", bloom(0.44, 220, range(1, 9), 0.032, arc(0.01, 0.27, 11)))
+# Magic Wand: switch clicks with rising/falling air bubbles, and a brief diagnostic scan.
+write("WandPowerOn", mix(0.28, (0, 0.65, click(1500, 110, 131)), (0.035, 0.8, pop(520, 0.20, 1.7, 16))))
+write("WandPowerOff", mix(0.28, (0, 0.8, pop(800, 0.20, 0.5, 15)), (0.16, 0.65, click(900, 110, 132))))
+write("WandDebug", mix(0.27, (0, 0.8, click(1100, 90, 133)), (0.055, 0.65, click(1900, 70, 134)),
+                       (0.125, 0.75, pop(1230, 0.125, 1.1, 24))))
 # Start timer: three quick winds of a kitchen timer, then its bell answers.
 write("StartTimer", mix(0.42, (0, 0.6, click(1500, 120, 61)), (0.06, 0.7, click(1800, 120, 62)), (0.12, 0.8, click(2150, 120, 63)),
                         (0.18, 1, strike(1318.51, 0.23, DOORBELL, 14))))
