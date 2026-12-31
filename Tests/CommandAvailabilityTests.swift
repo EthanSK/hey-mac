@@ -4,7 +4,12 @@ import Foundation
 @main enum CommandAvailabilityTests {
     static func main() {
         let commands = HomeCommand.all
-        precondition(commands.count == 40)
+        precondition(commands.count == 43)
+        precondition(PhraseSlot.wandSlots.count == 3)
+        for slot in PhraseSlot.wandSlots {
+            precondition(HomeCommand.containing(slot)?.slots == [slot])
+            precondition(CommandRepetition.enabled(slot.rawValue))
+        }
         // Quit, Minimise and Full screen sit below Open, each with its own switch and settings.
         let appRow = commands.firstIndex { $0.slots.contains(.openAppPhrase) }!
         precondition(commands[(appRow + 1)...(appRow + 3)].map(\.slots) == [[.quitAppPhrase], [.minimiseAppPhrase], [.fullScreenAppPhrase]])
