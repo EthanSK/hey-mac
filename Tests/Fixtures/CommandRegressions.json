@@ -5573,6 +5573,120 @@
         "dispatch": [],
         "refusal": "Incomplete or invalid Hue adjustment"
       }
+    },
+    {
+      "id": "WAND-ON-01",
+      "slot": "wandPowerOnPhrase",
+      "polarity": "positive",
+      "text": "Power Mode on",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandPowerOnPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-ON-02",
+      "slot": "wandPowerOnPhrase",
+      "polarity": "positive",
+      "text": "Magic Wand Power Mode on",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandPowerOnPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-ON-N1",
+      "slot": "wandPowerOnPhrase",
+      "polarity": "negative",
+      "text": "Power Mode",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "Incomplete Magic Wand phrase"
+      }
+    },
+    {
+      "id": "WAND-OFF-01",
+      "slot": "wandPowerOffPhrase",
+      "polarity": "positive",
+      "text": "Power Mode off",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandPowerOffPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-OFF-02",
+      "slot": "wandPowerOffPhrase",
+      "polarity": "positive",
+      "text": "Magic Wand Power Mode off",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandPowerOffPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-OFF-N1",
+      "slot": "wandPowerOffPhrase",
+      "polarity": "negative",
+      "text": "Power off",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "Incomplete Magic Wand phrase"
+      }
+    },
+    {
+      "id": "WAND-DEBUG-01",
+      "slot": "wandDebugPhrase",
+      "polarity": "positive",
+      "text": "Magic Wand Debug View",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandDebugPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-DEBUG-02",
+      "slot": "wandDebugPhrase",
+      "polarity": "positive",
+      "text": "Open Magic Wand Debug View",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [
+          "wandDebugPhrase"
+        ]
+      }
+    },
+    {
+      "id": "WAND-DEBUG-N1",
+      "slot": "wandDebugPhrase",
+      "polarity": "negative",
+      "text": "Debug View",
+      "final": true,
+      "expect": {
+        "owner": "integration",
+        "dispatch": [],
+        "refusal": "Incomplete Magic Wand phrase"
+      }
     }
   ]
 }
