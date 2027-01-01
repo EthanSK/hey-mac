@@ -1756,7 +1756,7 @@ private extension PhraseSlot {
         case .showChatPhrase: return "Say a phrase followed by an approximate chat name. Hey Mac opens one clear match in Codex. Searches pinned chats by default; change the scope in the gear."
         case .agentFlowPhrase: return "Starts dictation in Agent Flow. If it’s already recording, it keeps recording."
         case .stopAgentFlowPhrase: return "Stops the current Agent Flow recording, even if you started it with the mouse. If it’s idle, nothing starts."
-        case .sendAgentFlowPhrase: return "Dictate to the selected Codex chat. Add “new chat” at the end to send it to a new chat instead. Wait for recording to start before you speak."
+        case .sendAgentFlowPhrase: return "While recording, this works like Stop and keeps the same destination. When idle, it starts dictation for the selected Codex chat. Add “new chat” to start a separate chat."
         case .showTranscriptionPhrase: return "Brings Hey Mac to the front and scrolls Home to Live transcription. The transcript and your Voice call stay as they are."
         case .codexWidthHalfPhrase, .codexWidePhrase: return "Resizes the Codex window on your chosen display, aligned to its right edge. Half uses 50% of usable width; Wide uses your saved size. Height and vertical position stay the same when they fit."
         case .setSpeedPhrase: return "Sets Standard, Fast or Ultrafast in the current Codex Voice chat through Model Bar. Model and reasoning stay the same. Codex may remember this speed for future chats. \(PhraseSlot.setSpeedPhrase.historyHelp)"

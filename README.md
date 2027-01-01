@@ -15,9 +15,9 @@ Hey Mac listens for commands on your Mac. Open apps, switch speakers, play a vid
 > [!NOTE]
 > [Download Hey Mac for Apple Silicon](https://github.com/EthanSK/hey-mac/releases/latest). Release builds are signed and notarised, with automatic updates and **Check for Updates…** in the app menu and Settings. You can also [build from source](#build-from-source).
 
-Say **Start Agent Flow** or **Stop Agent Flow** to control the current dictation, including one started with the mouse. Saying the app name alone does nothing. Start leaves an existing recording alone. Stop needs a compatible running Agent Flow and never starts a recording. Edit each phrase and its spellings on Home.
+Say **Start Agent Flow** to begin dictation. **Stop Agent Flow** and **End Agent Flow** finish the current recording, including one started with the mouse. Both work like pressing Stop in Agent Flow. Neither starts a recording. Saying the app name alone does nothing. Edit each phrase and its spellings on Home.
 
-Say **Send Agent Flow** to dictate to the Codex chat selected when recording starts. Say **Send Agent Flow new chat** to use a new chat instead. Hey Mac waits briefly for “new chat”, even during video playback. Wait for Agent Flow to start recording before dictating. Stop the recording as usual. Agent Flow handles delivery. You need a version that supports choosing a chat for one recording. Hey Mac leaves a busy recorder and your usual destination alone.
+While recording, **Send Agent Flow** also finishes dictation and keeps its original destination. When idle, **Send Agent Flow** starts dictation for the selected Codex chat. **Send Agent Flow new chat** starts a separate chat only when idle. Hey Mac waits briefly for “new chat”, even during video playback. Wait for recording to start before dictating. Agent Flow handles delivery.
 
 ## How It Works
 

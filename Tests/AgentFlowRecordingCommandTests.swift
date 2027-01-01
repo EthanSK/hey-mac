@@ -55,6 +55,10 @@ import Foundation
             await client.control(stop: stop, before: ProcessInfo.processInfo.systemUptime + seconds,
                 valid: { self.allowed }, willAttempt: { self.attempts += 1; return self.allowed })
         }
+        func send() async -> AgentFlowRecording.Outcome {
+            await client.control(stop: false, recipient: .current, before: ProcessInfo.processInfo.systemUptime + 2,
+                valid: { self.allowed }, willAttempt: { self.attempts += 1; return self.allowed })
+        }
         func stop() async -> AgentFlowRecording.Outcome {
             await client.control(stop: true, before: ProcessInfo.processInfo.systemUptime + 0.1,
                 valid: { self.allowed }, willAttempt: { self.attempts += 1; return self.allowed })
@@ -76,13 +80,15 @@ import Foundation
         check(AgentFlowRecording.startNotice(.uncertain, dependency: .available)?.contains("confirmed") == true, "unknown is not refusal")
 
         for recipient in [AgentFlowRecording.Recipient.current, .new] {
-            for mode in ["supported", "old", "absent", "boolean", "busy", "stopping", "uncertain", "replaced"] {
+            for mode in ["supported", "old", "absent", "boolean", "busy", "starting", "stopping", "uncertain", "replaced", "lostStop", "noStop"] {
                 let provider = Fixture()
-                provider.supportsStop = true
+                provider.supportsStop = mode != "noStop"
                 provider.hasSendBundle = mode != "old"
                 if mode != "absent" { provider.sendVersion = 1 }
                 if mode == "boolean" { provider.sendVersion = true }
-                provider.recording = mode == "busy"
+                provider.recording = ["busy", "lostStop", "noStop"].contains(mode)
+                provider.starting = mode == "starting"
+                provider.droppingStop = mode == "lostStop"
                 provider.stopping = mode == "stopping"
                 provider.omitStartReply = mode == "uncertain"
                 provider.changeIdentity = mode == "replaced"
@@ -90,8 +96,12 @@ import Foundation
                     before: ProcessInfo.processInfo.systemUptime + 0.2, valid: { true },
                     willAttempt: { provider.attempts += 1; return true })
                 let maySend = mode == "supported" || mode == "uncertain"
-                check(provider.sent.filter { $0 != .recordingStatus } == (maySend ? [recipient.action] : []), "Only one explicit recipient request")
-                check(provider.attempts == (maySend ? 1 : 0), "No fallback or adoption of another recording")
+                let finishes = recipient == .current && ["busy", "starting", "lostStop"].contains(mode)
+                let expected: [AgentFlowRecording.Action] = finishes ? [.stopRecording] : maySend ? [recipient.action] : []
+                check(provider.writes == expected, "Only plain Send finishes current dictation: \(mode) \(recipient)")
+                check(provider.attempts == expected.count, "No retries, toggles or redirected recordings")
+                if finishes { check(result == (mode == "lostStop" ? .uncertain : .stopped), "Use ordinary Stop acknowledgement") }
+                if mode == "stopping", recipient == .current { check(result == .stopping, "No new dictation during Stop") }
                 if mode == "supported" { check(result == .recording && provider.expiryWasOriginal, "Only a new recording was confirmed") }
                 if mode == "uncertain" { check(result == .uncertain, "Never retry a lost reply") }
             }
@@ -119,6 +129,33 @@ import Foundation
             check(last == (stopFirst ? .idle : .recording) && burst.writes == [stopFirst ? .stopRecording : .startRecording],
                   "Start Stop Start and Stop Start Stop keep the first state without an extra toggle")
         }
+        let quick = Fixture()
+        quick.supportsStop = true
+        quick.client.intervalMilliseconds = 90
+        _ = await quick.issue(false)
+        check(await quick.send() == .stopped && quick.writes == [.startRecording, .stopRecording],
+              "Plain Send uses only the existing Stop protocol during capture")
+        check(quick.instants[1] - quick.instants[0] >= 0.089, "Send observes the Stop interval")
+        let ended = Fixture()
+        ended.supportsStop = true
+        ended.hasSendBundle = true
+        ended.sendVersion = 1
+        ended.client.intervalMilliseconds = 90
+        _ = await ended.issue(false)
+        var reads = 0
+        ended.onProbe = { [weak ended] in
+            reads += 1
+            if reads == 2 { ended?.recording = false }
+        }
+        check(await ended.send() == .idle && ended.writes == [.startRecording], "A manual Stop during the gap cannot turn Send into Start")
+        let delayed = Fixture()
+        delayed.supportsStop = true
+        delayed.loseReply = true
+        let pending = Task { @MainActor in await delayed.issue(false, seconds: 0.2) }
+        for _ in 0..<500 where delayed.writes.isEmpty { await Task.yield() }
+        delayed.loseReply = false
+        check(await delayed.send() == .stopped && delayed.writes == [.startRecording, .stopRecording], "Send can finish a pending Start")
+        check(await pending.value == .uncertain, "Keep the first request's missing acknowledgement")
         let settling = Fixture()
         settling.supportsStop = true
         settling.stopping = true

@@ -280,7 +280,7 @@ private struct InventoryDestinations {
 private extension PhraseSlot {
     @MainActor func inventoryGrammar(_ model: GateModel) -> String? {
         switch self {
-        case .sendAgentFlowPhrase: return "[new chat], default selected Codex chat at recording start"
+        case .sendAgentFlowPhrase: return "During recording, finish like Stop. When idle, dictate to the selected Codex chat or add “new chat”."
         case .rewindVideoPhrase:
             let range = RewindDuration.range
             return "[\(range.lowerBound)…\(range.upperBound) seconds], default \(model.rewindVideoSeconds)"

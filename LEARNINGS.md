@@ -137,6 +137,10 @@ The browser can move less than requested near the start. Use the matching bridge
 
 A command test that stops at dispatch can check the sound selected for a rewind and must hear no playback. Test the one sound after movement with an injected browser reply. Run both the full command regression gate and the rewind integration tests when changing feedback timing. The isolated player tests alone missed the old start-sound expectation in 31 command cases.
 
+## 1 January 2027 — Finish the existing Agent Flow dictation
+
+Resolve plain Send against Agent Flow’s recording status after the destination window. Once it means Stop, keep that intent across the recording interval. A fresh idle read then means someone already finished it. A new chat request must never redirect an active recording. Test with both an idle and a recording provider, including a repeated recognition frame after Stop. A recording acknowledgement alone cannot prove delivery.
+
 ## 14 December 2026 — A dictation destination needs time to settle
 
 “Send Agent Flow” can grow into “Send Agent Flow new chat”. Hold the recording request for the optional destination even during video playback. A partial “new”, a busy provider and an unrecognised response must never trigger ordinary Start. The isolated command test advances the recogniser’s speech clock separately from the input buffer clock. Waiting on input time alone does not simulate decoded silence.

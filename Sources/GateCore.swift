@@ -481,7 +481,8 @@ enum PhraseSlot: String, CaseIterable, Identifiable {
                                "Window right": right.map { "Window " + $0 }],
             .showTranscriptionPhrase: ["Show live transcription": ["Show the live transcription", "Show life transcription", "Show the life transcription"]],
             .agentFlowPhrase: ["Start Agent Flow": ["Start Agents flow", "Start Agentflow", "Start Agent flo", "Start Asian flow"]],
-            .stopAgentFlowPhrase: ["Stop Agent Flow": ["Stop Agents flow", "Stop Agentflow", "Stop Agent flo", "Stop Asian flow"]],
+            .stopAgentFlowPhrase: ["Stop Agent Flow": ["Stop Agents flow", "Stop Agentflow", "Stop Agent flo", "Stop Asian flow"],
+                                   "End Agent Flow": ["End Agents flow", "End Agentflow", "End Agent flo"]],
             .sendAgentFlowPhrase: ["Send Agent Flow": ["Send Agents flow", "Send Agentflow", "Send Agent flo"]],
             // “for” is part of the length, not the phrase, so “Set a timer for ten minutes” works.
             .startTimerPhrase: ["Start timer": ["Start a timer", "Start the timer"],
@@ -889,6 +890,7 @@ enum PhraseList {
     private static let minimizeAppDefaultsKey = "minimizeAppDefault20261225"
     private static let timerDefaultsKey = "timerPhrases20261226"
     private static let wandDefaultsKey = "wandPhrases20261231"
+    private static let endAgentFlowDefaultsKey = "endAgentFlowPhrase20270101"
     private static let hueShortDefaultsKey = "hueLightShortPhrases20261224"
     private static let speakerSilenceDefaultsKey = "speakerSilencePhrase20261222"
     static let outputVolumePrimaryDefaultsKey = "outputVolumePrimary20261208"
@@ -920,6 +922,8 @@ enum PhraseList {
     }
     fileprivate static let shippedBatches: [(key: String, additions: [(PhraseSlot, [String])])] =
         [
+            // “End Agent Flow” finishes dictation with the existing Stop command.
+            (endAgentFlowDefaultsKey, [(.stopAgentFlowPhrase, ["End Agent Flow"])]),
             ("phraseDefaults20261115", [(.wakePhrase, ["Hey Chat"]), (.sleepPhrase, ["Goodbye Chat"]),
                                        (.switchAppPhrase, ["Switch up", "Switch to", "Switch"])]),
             ("voiceStartEndAliases20261122", [(.wakePhrase, ["Start chat"]), (.sleepPhrase, ["End chat"])]),
@@ -1018,7 +1022,7 @@ enum PhraseList {
                 let phrases = [slot.savedValue(in: defaults)] + (rows[slot] ?? [])
                 return phrases + phrases.flatMap { dictionaries[slot.spellingKey(for: $0)] ?? [] }
             }.map(key))
-            if [tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerUnsilencedDefaultsKey,
+            if [endAgentFlowDefaultsKey, tapAppDefaultKey, outputVolumeShortPhraseDefaultsKey, speakerSpeakDefaultsKey, speakerUnsilencedDefaultsKey,
                 speakerSilenceDefaultsKey, hueShortDefaultsKey, windowDirectionDefaultsKey, minimizeAppDefaultsKey, timerDefaultsKey, wandDefaultsKey].contains(batch.key) {
                 // An existing custom script keeps its exact phrase. Unknown custom-file state
                 // defers this batch until the normal loader can establish those owners.

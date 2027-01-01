@@ -1,6 +1,6 @@
 // Ethan’s Start and Stop Agent Flow control the one current dictation, regardless of its origin. It reuses
 // Agent Flow's app-owned NewChatRecording wire with its explicit recording-only action.
-// Send Agent Flow binds just the new recording to one Codex recipient. Agent Flow owns delivery. — GPT-6.3 Astra
+// When idle, Send Agent Flow binds a new recording to one Codex recipient. Agent Flow owns delivery.
 import AppKit
 import CoreFoundation
 
@@ -133,7 +133,7 @@ import CoreFoundation
     var intervalMilliseconds = defaultInterval {
         didSet { if oldValue != intervalMilliseconds { delayTask?.cancel() } }
     }
-    private var lastWrite: (time: Double, confirmedStop: Bool?, target: Target, owner: UUID)?
+    private var lastWrite: (time: Double, confirmedStop: Bool?, target: Target, owner: UUID, stopping: Bool)?
     private var delayTask: Task<Void, Never>?
     private var controlling = false
     private var waiting: CheckedContinuation<Bool, Never>?
@@ -204,17 +204,27 @@ import CoreFoundation
         next?.resume(returning: true)
     }
 
-    func control(stop: Bool, recipient: Recipient? = nil, before deadline: Double, valid: @escaping () -> Bool,
+    func control(stop requestedStop: Bool, recipient requestedRecipient: Recipient? = nil, before deadline: Double, valid: @escaping () -> Bool,
                  willAttempt: () -> Bool) async -> Outcome {
+        var stop = requestedStop
+        var recipient = requestedRecipient
         let epoch = generation
         func current() -> Bool {
             generation == epoch && !Task.isCancelled && access.now() < deadline && valid()
         }
         guard deadline.isFinite, current() else { return .expired }
         guard dependency == .available else { return .unavailable }
-        if recipient != nil, stop || access.sendDependency() != .available { return .sendUnavailable }
+        if recipient != nil, stop { return .sendUnavailable }
         let original = access.target()
+        if recipient != nil, (original == nil || recipient == .new), access.sendDependency() != .available { return .sendUnavailable }
         if controlling {
+            // A plain Send immediately after a Start already on the wire can only
+            // finish that dictation. Never queue a fresh recipient selection.
+            if recipient == .current, let write = lastWrite, write.owner == owner,
+               write.target == original, !write.stopping {
+                stop = true
+                recipient = nil
+            }
             // Sending dictation to a chat is a single new recording, never a
             // replaceable Start and never a deferred capture of a different chat.
             guard recipient == nil else { return .busy }
@@ -250,8 +260,15 @@ import CoreFoundation
                   state.phase == "ready" else { return .unavailable }
             guard current(), access.target() == target else { return .expired }
             if waiting != nil && recipient == nil { return .superseded }
+            // Ethan's “Send Agent Flow” during dictation is exactly Stop. Latch
+            // that choice across the minimum delay so going idle cannot start
+            // another recording. “New chat” must never redirect this one.
+            if recipient == .current, state.recording || state.starting || state.stopping {
+                stop = true
+                recipient = nil
+            }
             if recipient != nil {
-                guard state.canSend, state.canStop else { return .sendUnavailable }
+                guard state.canSend, state.canStop, access.sendDependency() == .available else { return .sendUnavailable }
                 guard !state.recording, !state.starting, !state.stopping else { return .busy }
                 break
             } else if stop {
@@ -304,7 +321,7 @@ import CoreFoundation
             pending[id] = .init(target: target, action: action, deadline: deadline, valid: valid, continuation: continuation, timeout: timeout)
             let uptime = access.now(), sentAt = access.wall()
             if action != .recordingStatus {
-                lastWrite = (uptime, nil, target, owner)
+                lastWrite = (uptime, nil, target, owner, action == .stopRecording)
                 scheduleHandoff(owner)
             }
             access.send(id, action, sentAt, action != .recordingStatus ? sentAt + min(5, max(0, deadline - uptime)) : nil)

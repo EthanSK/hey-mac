@@ -4712,15 +4712,20 @@ extension CommandRegressionIntegrationTests {
         guard let profile = try regressionProfile() else { return }
         let phrases = ["Agent Flow", "Agents flow", "Agentflow", "Agent flo", "Asian flow", "Start Agent Flow",
                        "Start Agents flow", "Start Agentflow", "Stop Agent Flow", "Stop Agentflow",
+                       "End Agent Flow", "End Agents flow", "End Agentflow", "nice and quickly please end agent flow",
+                       "Send Agent Flow", "Send Agentflow", "Send Agent Flow new chat", "Send Agent Flow new",
                        "I was talking about Agent Flow in H Chat", "Start Agent Flow three times",
                        "Agent Flow three times", "Open Agent Flow", "Show chat Agent Flow", "Agent"]
         for text in phrases {
-            let stop = text.hasPrefix("Stop ")
-            var recording = stop, captureStarts = 0, starts = 0, stops = 0, probes = 0
+            let stop = text.hasPrefix("Stop ") || text.hasPrefix("End ") || text.hasSuffix("end agent flow")
+                || text == "Send Agent Flow" || text == "Send Agentflow"
+            let busyNewChat = text == "Send Agent Flow new chat"
+            var recording = stop || busyNewChat, captureStarts = 0, starts = 0, stops = 0, probes = 0
             var client: AgentFlowRecording!
             let target = AgentFlowRecording.Target(pid: 42, launchedAt: Date(timeIntervalSince1970: 100))
             var access = AgentFlowRecording.Access()
             access.dependency = { .available }; access.target = { target }
+            access.sendDependency = { .available }
             access.launch = { XCTFail("An existing provider must not be launched"); return false }
             access.send = { id, action, _, expires in
                 if action == .startRecording {
@@ -4731,28 +4736,36 @@ extension CommandRegressionIntegrationTests {
                     XCTAssertNotNil(expires)
                     stops += 1
                     recording = false
-                } else { probes += 1 }
-                client.receive(object: id.uuidString, fields: ["version": 1, "recordingStartOnlyProtocol": 1, "recordingStopProtocol": 1, "stopping": false,
+                } else if action == .recordingStatus { probes += 1 }
+                else { XCTFail("Never start or redirect an active recording") }
+                client.receive(object: id.uuidString, fields: ["version": 1, "recordingStartOnlyProtocol": 1, "recordingStopProtocol": 1, "recordingCodexSendProtocol": 1, "stopping": false,
                     "action": action.rawValue, "providerPid": 42, "phase": "ready", "recording": recording, "starting": false])
             }
             client = AgentFlowRecording(access: access, observeNative: false)
             var sinks: [String] = []
-            let row = try makeRow("agent-flow-" + UUID().uuidString, profile: profile, appNames: ["Agent Flow"],
+            let timed = text.hasPrefix("Send ") || text.hasSuffix("end agent flow")
+            let row = try makeRow("agent-flow-" + UUID().uuidString, profile: profile, sentenceTiming: timed, appNames: ["Agent Flow"],
                 execution: .agentFlowOwner(client: client)) { action, _, _ in sinks.append(action) }
             let now = Diagnostics.now, times = Self.spans(text)
+            let audioEnd = times.last!.end
             XCTAssertTrue(row.model.commandFixtureFrame(text, reset: true, timings: times,
-                capturedAt: now, inputAudioTime: times.last!.end, liveDeadline: now + 5))
+                capturedAt: now, inputAudioTime: audioEnd, liveDeadline: now + 5))
+            if timed {
+                // The recipient can still change until the destination window closes.
+                XCTAssertEqual(stops + starts, 0)
+                try await Task.sleep(for: .seconds(CommandEnding.destinationWindow + 0.2))
+            }
             for _ in 0..<1000 where row.engine.hasPendingWork { await Task.yield() }
             let expected = text.hasPrefix("Start ") ? 1 : 0
             XCTAssertEqual(starts, expected, text)
             XCTAssertEqual(stops, stop ? 1 : 0, text)
-            XCTAssertEqual(probes, text == "Start Agent Flow three times" ? 3 : expected + (stop ? 1 : 0), text)
+            XCTAssertEqual(probes, text == "Start Agent Flow three times" ? 3 : expected + (stop || busyNewChat ? 1 : 0), text)
             XCTAssertEqual(captureStarts, expected, "Repeated Start never toggles or replaces capture: " + text)
             if expected > 0 || stop {
                 XCTAssertEqual(row.boundary.lifecycle.filter { $0.event == "start" }.count, 1, "One cue/start for the occurrence, including repeats")
                 XCTAssertTrue(sinks.isEmpty)
                 XCTAssertTrue(row.model.commandFixtureFrame(text, timings: times,
-                    capturedAt: now + 0.05, inputAudioTime: times.last!.end, liveDeadline: now + 5))
+                    capturedAt: now + 0.05, inputAudioTime: audioEnd, liveDeadline: now + 5))
                 for _ in 0..<200 where row.engine.hasPendingWork { await Task.yield() }
                 XCTAssertEqual(starts, expected, "Same recorded occurrence cannot dispatch twice")
                 XCTAssertEqual(stops, stop ? 1 : 0, "Never send Stop twice")
